@@ -1,27 +1,33 @@
-import { NextResponse } from 'next/server';
-import { requireUser } from '@/lib/auth';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { uploadCoverObject } from '@/lib/r2';
+import { randomUUID } from 'node:crypto';
+import type { NextRequest } from 'next/server';
+import { ApiError, handle, readBoundedFormData, requireApiUser } from '@/lib/api';
+import { enforceRateLimit } from '@/lib/rate-limit';
+import { deleteCoverObject, ownAvatarObjectKey, uploadCoverObject } from '@/lib/r2';
+import { COVER_TYPES, sniffCover } from '@/lib/media-rules';
 
 export const runtime = 'nodejs';
 const MAX_BYTES = 5 * 1024 * 1024;
-export async function POST(request: Request) {
-  const { user } = await requireUser('/account');
-  const form = await request.formData();
+
+export const POST = handle(async (request: NextRequest) => {
+  const { supabase, user } = await requireApiUser();
+  await enforceRateLimit(`avatar:${user.id}`, 3600, 12);
+  const form = await readBoundedFormData(request, MAX_BYTES + 128 * 1024);
   const file = form.get('avatar');
-  if (!(file instanceof File) || file.size < 1 || file.size > MAX_BYTES) return NextResponse.json({ error: 'الصورة يجب أن تكون أقل من 5 ميجابايت.' }, { status: 400 });
-  const allowed = new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]);
-  const ext = allowed.get(file.type);
-  if (!ext) return NextResponse.json({ error: 'الامتدادات المسموحة: JPG وPNG وWebP.' }, { status: 415 });
+  if (!(file instanceof File) || file.size < 1 || file.size > MAX_BYTES) throw new ApiError(413, 'AVATAR_TOO_LARGE', 'Avatar images must be between 1 byte and 5 MB.');
+  const extension = COVER_TYPES[file.type];
+  if (!extension) throw new ApiError(415, 'AVATAR_TYPE_NOT_ALLOWED', 'Use a JPG, PNG, or WebP image.');
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const valid = ext === 'jpg' ? bytes[0] === 0xff && bytes[1] === 0xd8
-    : ext === 'png' ? bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-    : bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && String.fromCharCode(...bytes.slice(8,12)) === 'WEBP';
-  if (!valid) return NextResponse.json({ error: 'محتوى الصورة لا يطابق نوع الملف.' }, { status: 415 });
-  const key = `avatars/${user.id}/${crypto.randomUUID()}.${ext}`;
+  if (sniffCover(bytes) !== extension) throw new ApiError(415, 'AVATAR_CONTENT_MISMATCH', 'The selected image content does not match its file type.');
+  const { data: previousProfile, error: previousError } = await supabase.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
+  if (previousError || !previousProfile) throw new ApiError(503, 'AVATAR_PROFILE_LOOKUP_FAILED', 'Could not safely update the profile photo.');
+  const key = `avatars/${user.id}/${randomUUID()}.${extension}`;
   const uploaded = await uploadCoverObject({ key, bytes, contentType: file.type });
-  const admin = createAdminClient();
-  const { error } = await admin.from('profiles').update({ avatar_url: uploaded.publicUrl }).eq('id', user.id);
-  if (error) return NextResponse.json({ error: 'تم رفع الصورة لكن تعذر تحديث الملف الشخصي.' }, { status: 500 });
-  return NextResponse.redirect(new URL('/account?avatar=updated', request.url), 303);
-}
+  const { error } = await supabase.from('profiles').update({ avatar_url: uploaded.publicUrl }).eq('id', user.id);
+  if (error) {
+    await deleteCoverObject(key).catch(() => undefined);
+    throw new ApiError(500, 'AVATAR_PROFILE_UPDATE_FAILED', 'The profile photo could not be saved.');
+  }
+  const previousKey = ownAvatarObjectKey(previousProfile.avatar_url, user.id);
+  if (previousKey && previousKey !== key) await deleteCoverObject(previousKey).catch((cleanupError) => console.warn('[avatar:cleanup]', cleanupError instanceof Error ? cleanupError.message : 'old avatar cleanup failed'));
+  return Response.redirect(new URL('/account?avatar=updated', request.url), 303);
+});

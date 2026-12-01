@@ -73,6 +73,22 @@ export async function changeRoleAction(formData: FormData): Promise<void> {
   revalidatePath('/admin/users');
 }
 
+/** Permanently deletes a course that nobody is enrolled in (students' progress and purchases are never destroyed by accident). */
+export async function deleteCourseAsAdminAction(courseId: string, _: ActionState, __: FormData): Promise<ActionState> {
+  const { admin, user } = await requirePermission('courses.review');
+  const { t } = await getT();
+  const { data: course } = await admin.from('courses').select('id, title, status').eq('id', courseId).maybeSingle();
+  if (!course) return fail('err.forbidden');
+  if (course.status === 'published') return { error: t('admin.delete_unpublish_first') };
+  const { count } = await admin.from('enrollments').select('user_id', { count: 'exact', head: true }).eq('course_id', courseId);
+  if ((count ?? 0) > 0) return { error: t('admin.delete_has_students') };
+  const { error } = await admin.from('courses').delete().eq('id', courseId);
+  if (error) return fail('err.generic');
+  await audit({ actorId: user.id, action: 'course.deleted_by_admin', entityType: 'course', entityId: courseId, metadata: { title: course.title } });
+  revalidatePath('/admin/courses');
+  return { ok: true, message: t('msg.saved') };
+}
+
 export async function reviewCourseAction(courseId: string, decision: 'approve' | 'reject' | 'suspend' | 'archive' | 'restore', _: ActionState, formData: FormData): Promise<ActionState> {
   // Permission is checked against the signed-in user's session before the privileged client is obtained.
   // Use the server client for the mutation so course review does not depend on broad client-side UPDATE grants.

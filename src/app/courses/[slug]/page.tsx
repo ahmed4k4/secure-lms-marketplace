@@ -10,6 +10,7 @@ import { Alert, Badge, Card, CardBody, Select, Textarea } from '@/components/ui/
 import { Button, buttonVariants } from '@/components/ui/button';
 import { ActionForm, Field } from '@/components/action-form';
 import { enrollFreeAction, reviewAction } from '@/actions/learning';
+import { RedeemCode } from '@/components/redeem-code';
 import { buyCourseWithWalletAction, buySubscriptionWithWalletAction } from '@/actions/wallet';
 import { cn, formatCount, formatDate, formatDuration, formatHM, formatPrice, initials } from '@/lib/utils';
 
@@ -28,7 +29,10 @@ export default async function CoursePage({ params, searchParams }: Props) {
   const { t, locale } = await getT();
   const { supabase, user } = await getAuth();
 
-  const { data: course } = await supabase.from('courses').select('id, slug, title, subtitle, description, cover_url, language, level, access_type, status, created_by, published_at, updated_at, outcomes, requirements, audience').eq('slug', slug).maybeSingle();
+  // requires_access_code arrives with migration 0024: fall back so course pages keep opening until it is applied.
+  const first = await supabase.from('courses').select('id, slug, title, subtitle, description, cover_url, language, level, access_type, requires_access_code, status, created_by, published_at, updated_at, outcomes, requirements, audience').eq('slug', slug).maybeSingle();
+  const courseRow = first.error ? (await supabase.from('courses').select('id, slug, title, subtitle, description, cover_url, language, level, access_type, status, created_by, published_at, updated_at, outcomes, requirements, audience').eq('slug', slug).maybeSingle()).data : first.data;
+  const course = courseRow ? ({ requires_access_code: false, ...courseRow } as typeof courseRow & { requires_access_code: boolean }) : courseRow;
   if (!course) notFound();
 
   const [{ data: catalog }, { data: sections }, { data: reviews }, { data: instructor }, { data: product }] = await Promise.all([
@@ -68,6 +72,10 @@ export default async function CoursePage({ params, searchParams }: Props) {
     <Link href={`/learn/${course.slug}`} className={cn(buttonVariants({ size: 'lg' }), 'w-full')}>{t('course.continue')}</Link>
   ) : course.status !== 'published' ? (
     <Alert tone="warn">{t('course.unavailable')}</Alert>
+  ) : course.requires_access_code ? (
+    user ? (
+      <div className="space-y-3"><Alert>{t('course.requires_code')}</Alert><RedeemCode compact /></div>
+    ) : <Link href={`/login?next=${encodeURIComponent(`/courses/${course.slug}`)}`} className={cn(buttonVariants({ size: 'lg' }), 'w-full')}>{t('course.login_to_enroll')}</Link>
   ) : course.access_type === 'free' ? (
     user ? <form action={enrollFreeAction.bind(null, course.id, course.slug)}><Button size="lg" className="w-full">{t('course.enroll_free')}</Button></form>
       : <Link href={`/login?next=${encodeURIComponent(`/courses/${course.slug}`)}`} className={cn(buttonVariants({ size: 'lg' }), 'w-full')}>{t('course.login_to_enroll')}</Link>
@@ -111,7 +119,7 @@ export default async function CoursePage({ params, searchParams }: Props) {
             {course.subtitle && <p className="max-w-2xl text-lg text-silver/90">{course.subtitle}</p>}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
               {!!catalog?.rating_count ? (
-                <span className="flex items-center gap-2"><span dir="ltr" className="num font-semibold text-copper">{Number(catalog.rating_avg).toFixed(1)}</span><Stars value={Number(catalog.rating_avg)} /><span className="text-muted-foreground">({t('course.rating_n', { n: formatCount(catalog.rating_count, locale) })})</span></span>
+                <span className="flex items-center gap-2"><span dir="ltr" className="num font-semibold text-arc">{Number(catalog.rating_avg).toFixed(1)}</span><Stars value={Number(catalog.rating_avg)} /><span className="text-muted-foreground">({t('course.rating_n', { n: formatCount(catalog.rating_count, locale) })})</span></span>
               ) : <Badge tone="brand">{t('course.new')}</Badge>}
               {!!catalog?.student_count && <span className="text-silver"><span dir="ltr" className="num">{formatCount(catalog.student_count, locale)}</span> {t('course.students')}</span>}
               {course.status !== 'published' && <Badge tone="warn">{t(`status.${course.status}` as never)}</Badge>}
@@ -132,7 +140,7 @@ export default async function CoursePage({ params, searchParams }: Props) {
               <CardBody className="space-y-5">
                 {sp.error === 'enroll' && <Alert tone="error">{t('err.enroll')}</Alert>}
                 <p dir={course.access_type === 'free' ? undefined : 'ltr'} className="font-display text-4xl font-bold">{price}</p>
-                {cta}
+                <div id="redeem">{cta}</div>
                 <div>
                   <h2 className="mb-3 text-sm font-semibold text-silver">{t('course.includes')}</h2>
                   <ul className="space-y-2.5 text-sm">{includes.map(([Icon, label]) => <li key={label} className="flex items-center gap-3 text-silver"><Icon className="h-4 w-4 shrink-0 text-arc" strokeWidth={1.75} aria-hidden />{label}</li>)}</ul>
@@ -208,10 +216,10 @@ export default async function CoursePage({ params, searchParams }: Props) {
           <h2 id="reviews" className="mb-4 text-2xl">{t('course.reviews')}</h2>
           {!!reviews?.length && (
             <div className="mb-6 grid items-center gap-6 rounded-lg border border-border bg-card p-5 sm:grid-cols-[10rem_1fr]">
-              <div className="text-center"><p dir="ltr" className="num text-5xl font-semibold text-copper">{Number(catalog?.rating_avg ?? 0).toFixed(1)}</p><Stars value={Number(catalog?.rating_avg ?? 0)} size={16} className="mt-1" /><p className="mt-1 text-xs text-muted-foreground">{t('course.rating_n', { n: formatCount(catalog?.rating_count ?? 0, locale) })}</p></div>
+              <div className="text-center"><p dir="ltr" className="num text-5xl font-semibold text-arc">{Number(catalog?.rating_avg ?? 0).toFixed(1)}</p><Stars value={Number(catalog?.rating_avg ?? 0)} size={16} className="mt-1" /><p className="mt-1 text-xs text-muted-foreground">{t('course.rating_n', { n: formatCount(catalog?.rating_count ?? 0, locale) })}</p></div>
               <ul className="space-y-1.5">{dist.map((d) => (
                 <li key={d.n} className="flex items-center gap-3 text-sm"><span dir="ltr" className="num w-8 text-silver">{d.n} ★</span>
-                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-steel"><span className="block h-full rounded-full bg-copper" style={{ width: `${(d.c / distTotal) * 100}%` }} /></span>
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-steel"><span className="block h-full rounded-full bg-arc" style={{ width: `${(d.c / distTotal) * 100}%` }} /></span>
                   <span dir="ltr" className="num w-8 text-end text-xs text-muted-foreground">{Math.round((d.c / distTotal) * 100)}%</span></li>))}</ul>
             </div>
           )}
@@ -241,6 +249,8 @@ export default async function CoursePage({ params, searchParams }: Props) {
         <p dir={course.access_type === 'free' ? undefined : 'ltr'} className="font-display text-2xl font-bold">{price}</p>
         <div className="ms-auto min-w-40 flex-1 sm:max-w-xs">{canManage || hasAccess ? (
           <Link href={`/learn/${course.slug}`} className={cn(buttonVariants(), 'w-full')}>{t('course.continue')}</Link>
+        ) : course.requires_access_code ? (
+          <a href="#redeem" className={cn(buttonVariants(), 'w-full')}>{t('redeem.button')}</a>
         ) : course.status === 'published' && course.access_type === 'paid' ? (
           <Link href={`/checkout/${course.slug}`} className={cn(buttonVariants({ variant: 'accent' }), 'w-full')}>{t(catalog?.price_kind === 'subscription' ? 'course.subscribe' : 'course.buy')}</Link>
         ) : course.status === 'published' && user ? (

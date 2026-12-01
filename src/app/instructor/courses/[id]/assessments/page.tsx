@@ -6,12 +6,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getT } from '@/lib/i18n';
 import {
   addQuestionAction, createAssignmentAction, createQuizAction, deleteAssignmentAction, deleteQuestionAction, deleteQuizAction,
-  gradeSubmissionAction, toggleAssignmentPublishAction, toggleQuizPublishAction,
+  gradeQuizAttemptAction, gradeSubmissionAction, toggleAssignmentPublishAction, toggleQuizPublishAction,
 } from '@/actions/instructor';
 import { ActionForm, Field } from '@/components/action-form';
 import { ConfirmSubmit } from '@/components/form-bits';
 import { Badge, Card, CardBody, CardHeader, Input, Select, Textarea } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
+import { QuestionFields } from '@/components/question-fields';
 
 export default async function AssessmentsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,18 +21,21 @@ export default async function AssessmentsPage({ params }: { params: Promise<{ id
   const { t } = await getT();
   const { data: ok } = await supabase.rpc('can_manage_course', { p_course_id: id });
   if (!ok) notFound();
-  const [{ data: course }, { data: quizzes }, { data: questions }, { data: keys }, { data: assignments }, { data: submissions }] = await Promise.all([
+  const [{ data: course }, { data: quizzes }, { data: rawQuestions }, { data: keys }, { data: assignments }, { data: submissions }, { data: pending }] = await Promise.all([
     supabase.from('courses').select('title').eq('id', id).single(),
     supabase.from('quizzes').select('id, title, pass_percent, is_published, duration_minutes, question_time_seconds, attempts_limit, shuffle_questions, shuffle_options, available_from, available_until').eq('course_id', id).order('created_at'),
-    supabase.from('questions').select('id, quiz_id, prompt, options, position').order('position'),
+    supabase.from('questions').select('id, quiz_id, prompt, options, position, kind, points').order('position').then(async (r) => (r.error ? await supabase.from('questions').select('id, quiz_id, prompt, options, position').order('position') : r)),
     supabase.from('question_keys').select('question_id, correct_option_id'),
     supabase.from('assignments').select('id, title, max_score, is_published, due_at, duration_minutes, available_from, available_until, allow_late_submission').eq('course_id', id).order('created_at'),
     supabase.from('submissions').select('id, assignment_id, user_id, content, score, feedback').order('submitted_at', { ascending: false }),
+    supabase.from('quiz_attempts').select('id, quiz_id, user_id, answers, created_at').eq('course_id', id).eq('review_status', 'pending').order('created_at').limit(200),
   ]);
+  const questions = (rawQuestions ?? []).map((q) => ({ kind: 'mcq' as 'mcq' | 'essay', points: 1, ...q }));
   // Instructors cannot read other users' profiles via RLS; names of this course's own submitters are fetched after the can_manage_course check above.
   const names = new Map<string, string>();
-  if (submissions?.length) {
-    const { data: ps } = await createAdminClient().from('profiles').select('id, full_name').in('id', [...new Set(submissions.map((x) => x.user_id))]);
+  const nameIds = [...new Set([...(submissions ?? []).map((x) => x.user_id), ...(pending ?? []).map((x) => x.user_id)])];
+  if (nameIds.length) {
+    const { data: ps } = await createAdminClient().from('profiles').select('id, full_name').in('id', nameIds);
     ps?.forEach((p) => names.set(p.id, p.full_name));
   }
   const keyOf = (qid: string) => keys?.find((k) => k.question_id === qid)?.correct_option_id;
@@ -57,16 +61,15 @@ export default async function AssessmentsPage({ params }: { params: Promise<{ id
                 {questions?.filter((x) => x.quiz_id === q.id).map((x) => (
                   <li key={x.id} className="rounded border border-border p-3">
                     <div className="flex gap-2"><p className="font-medium">{x.prompt}</p><form action={deleteQuestionAction.bind(null, id, x.id)} className="ms-auto"><ConfirmSubmit size="sm" variant="ghost" message={t('instr.confirm_delete')}>{t('action.delete')}</ConfirmSubmit></form></div>
-                    <ul className="mt-1 list-disc ps-5">{(x.options as any[]).map((o) => <li key={o.id} className={keyOf(x.id) === o.id ? 'font-semibold text-success' : ''}>{o.text}</li>)}</ul>
+                    {x.kind === 'essay'
+                      ? <p className="mt-1 text-xs text-muted-foreground"><Badge tone="brand">{t('quiz.kind_essay')}</Badge> {t('quiz.points')}: {x.points}</p>
+                      : <ul className="mt-1 list-disc ps-5">{(x.options as any[]).map((o) => <li key={o.id} className={keyOf(x.id) === o.id ? 'font-semibold text-success' : ''}>{o.text}</li>)}</ul>}
                   </li>
                 ))}
               </ol>
               <details><summary className="cursor-pointer text-sm font-medium text-primary">{t('instr.add_question')}</summary>
                 <ActionForm action={addQuestionAction.bind(null, id, q.id)} submitLabel={t('instr.add_question')} resetOnSuccess className="mt-3 space-y-3">
-                  <Field label={t('instr.question')} htmlFor={`p-${q.id}`}><Input id={`p-${q.id}`} name="prompt" required maxLength={1000} /></Field>
-                  <div className="grid gap-2 sm:grid-cols-2">{[1, 2, 3, 4].map((n) => <Input key={n} name={`option${n}`} placeholder={`${t('instr.option')} ${n}${n > 2 ? ` (${t('instr.optional')})` : ''}`} aria-label={`${t('instr.option')} ${n}`} required={n <= 2} maxLength={300} />)}</div>
-                  <Field label={t('instr.correct')} htmlFor={`c-${q.id}`}><Select id={`c-${q.id}`} name="correct">{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{t('instr.option')} {n}</option>)}</Select></Field>
-                  <Field label={t('instr.explanation')} htmlFor={`e-${q.id}`}><Input id={`e-${q.id}`} name="explanation" maxLength={1000} /></Field>
+                  <QuestionFields id={q.id} />
                 </ActionForm>
               </details>
             </CardBody>
@@ -81,6 +84,33 @@ export default async function AssessmentsPage({ params }: { params: Promise<{ id
           <Field label="إتاحة من" htmlFor="qfrom"><Input id="qfrom" name="availableFrom" type="datetime-local" /></Field><Field label="إتاحة حتى" htmlFor="quntil"><Input id="quntil" name="availableUntil" type="datetime-local" /></Field>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="shuffleQuestions" />ترتيب عشوائي للأسئلة</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" name="shuffleOptions" />ترتيب عشوائي للاختيارات</label>
         </ActionForm></CardBody></Card>
+      </section>
+
+      <section className="space-y-4"><h2 className="text-2xl">{t('quiz.pending_list')}</h2>
+        {!pending?.length ? <p className="text-muted-foreground">{t('quiz.no_pending')}</p> : pending.map((a) => {
+          const quiz = quizzes?.find((q) => q.id === a.quiz_id);
+          const essays = (questions ?? []).filter((x) => x.quiz_id === a.quiz_id && x.kind === 'essay');
+          const answers = (a.answers ?? {}) as Record<string, string>;
+          return (
+            <Card key={a.id}>
+              <CardHeader className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-medium">{names.get(a.user_id) ?? ''}</h3><span className="text-sm text-muted-foreground">{quiz?.title}</span></CardHeader>
+              <CardBody>
+                <ActionForm action={gradeQuizAttemptAction.bind(null, id, a.id)} submitLabel={t('quiz.grade_save')} className="space-y-5">
+                  {essays.map((eq) => (
+                    <div key={eq.id} className="space-y-2">
+                      <p className="font-medium">{eq.prompt}</p>
+                      <p dir="auto" className="whitespace-pre-wrap rounded-md bg-muted p-3 text-sm">{String(answers[eq.id] ?? '').trim() || '—'}</p>
+                      <div className="grid gap-2 sm:grid-cols-[9rem_1fr]">
+                        <label className="space-y-1 text-xs font-medium">{t('quiz.awarded')} (0–{eq.points})<Input name={`points_${eq.id}`} type="number" min={0} max={eq.points} defaultValue={0} dir="ltr" required /></label>
+                        <label className="space-y-1 text-xs font-medium">{t('quiz.feedback')}<Input name={`feedback_${eq.id}`} maxLength={2000} /></label>
+                      </div>
+                    </div>
+                  ))}
+                </ActionForm>
+              </CardBody>
+            </Card>
+          );
+        })}
       </section>
 
       <section className="space-y-4"><h2 className="text-2xl">{t('learn.assignments')}</h2>

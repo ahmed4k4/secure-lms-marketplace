@@ -1,5 +1,5 @@
 import 'server-only';
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from '@aws-sdk/client-s3';
+import { S3Client, ListObjectsV2Command, DeleteObjectsCommand, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ApiError } from '@/lib/api-error';
 import { serverEnv } from '@/lib/env';
@@ -54,6 +54,23 @@ export async function readHead(key: string, bytes = 32): Promise<Uint8Array> {
 
 export async function deleteObject(key: string) {
   await r2().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
+}
+
+/** Deletes every object under a private-bucket prefix (e.g. derived encrypted HLS/DASH output). Bounded to avoid runaway loops. */
+export async function deleteObjectsByPrefix(prefix: string, maxObjects = 20_000) {
+  if (!/^(?:hls|videos|resources)\/[0-9a-f-]{36}\//i.test(prefix) || !prefix.endsWith('/')) throw new Error('unsafe_prefix');
+  let token: string | undefined;
+  let removed = 0;
+  do {
+    const page = await r2().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefix, ContinuationToken: token, MaxKeys: 1000 }));
+    const keys = (page.Contents ?? []).map((o) => ({ Key: o.Key! })).filter((o) => o.Key);
+    if (keys.length) {
+      await r2().send(new DeleteObjectsCommand({ Bucket: bucket(), Delete: { Objects: keys, Quiet: true } }));
+      removed += keys.length;
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token && removed < maxObjects);
+  return removed;
 }
 
 export async function getObjectText(key: string) {
@@ -115,6 +132,23 @@ export function coverPublicUrl(key: string) {
   assertCoverKey(key);
   const base = validatedCoverBaseUrl();
   return `${base}/${key.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** Returns a key only when the URL is this user's own managed avatar in the covers bucket. */
+export function ownAvatarObjectKey(publicUrl: string | null | undefined, userId: string): string | null {
+  if (!publicUrl || !/^[0-9a-f-]{36}$/i.test(userId)) return null;
+  try {
+    const url = new URL(publicUrl);
+    const base = new URL(validatedCoverBaseUrl());
+    if (url.origin !== base.origin || url.search || url.hash) return null;
+    const basePath = base.pathname.replace(/\/+$/, '');
+    const pathname = decodeURIComponent(url.pathname);
+    if (!pathname.startsWith(`${basePath}/`)) return null;
+    const key = pathname.slice(basePath.length + 1);
+    return new RegExp(`^avatars/${userId}/[0-9a-f-]{36}\.(?:jpg|png|webp)$`, 'i').test(key) ? key : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function uploadCoverObject(input: { key: string; bytes: Uint8Array; contentType: string }) {

@@ -1,3 +1,4 @@
+import { PasswordInput } from '@/components/password-input';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getT } from '@/lib/i18n';
@@ -51,7 +52,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <ActionForm action={loginAction} submitLabel={t('nav.login')}>
         <input type="hidden" name="next" value={sp.next ?? ''} />
         <Field label={t('auth.email')} htmlFor="email"><Input id="email" name="email" type="email" autoComplete="email" required /></Field>
-        <Field label={t('auth.password')} htmlFor="password"><Input id="password" name="password" type="password" autoComplete="current-password" required /></Field>
+        <Field label={t('auth.password')} htmlFor="password"><PasswordInput id="password" name="password" autoComplete="current-password" required /></Field>
       </ActionForm>
       <p className="text-sm"><Link href="/forgot-password" className="text-arc hover:underline">{t('auth.forgot')}</Link></p>
       <p className="text-sm text-muted-foreground">{t('auth.no_account')} <Link href="/register" className="font-semibold text-arc hover:underline">{t('nav.register')}</Link></p>

@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Archai Design System v2.0 tokens. Dark is the base; light is for documents/prints (.theme-light). */
+/* Archai Design System V4 — Software (SW) channel. Carbon is the base; light is reserved for documents/prints. */
 @layer base {
   :root {
     --bg: 27 34 40;        /* Carbon  #1B2228  surface 60% */
@@ -22,8 +22,10 @@
     --err: 255 107 122;
     --glow: 0 0 26px rgb(46 210 255 / 0.28);
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --font-sans: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
-    --font-display: "Sora Variable", "Readex Pro Variable", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --font-sans: "IBM Plex Sans Arabic", "Sora Variable", "Segoe UI", Tahoma, system-ui, sans-serif;
+    --font-display-ar: "Readex Pro Variable", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --font-display: "Unbounded Variable", "Sora Variable", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --font-tech-display: "Unbounded Variable", "Sora Variable", system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
     color-scheme: dark;
   }
@@ -37,19 +39,30 @@
   }
 
   * { border-color: rgb(var(--line)); }
-  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; max-width: 100%; }
+  /* Safety net: no single wide element may ever make the whole page wider than the phone screen (clip keeps sticky headers working). */
+  body { overflow-x: clip; max-width: 100%; }
+  img, svg, video, canvas { max-width: 100%; }
   body { @apply bg-background font-sans text-foreground antialiased; font-size: 16px; line-height: 1.7; }
   :lang(ar) body { line-height: 1.85; }
   h1, h2, h3, h4 { font-family: var(--font-display); line-height: 1.25; text-wrap: balance; }
-  :lang(ar) h1, :lang(ar) h2, :lang(ar) h3, :lang(ar) h4 { line-height: 1.5; }
+  :lang(ar) h1, :lang(ar) h2, :lang(ar) h3, :lang(ar) h4 { font-family: var(--font-display-ar); line-height: 1.6; letter-spacing: 0; }
+  .font-display-ar { font-family: var(--font-display-ar); }
+  .font-display-latin { font-family: var(--font-tech-display); font-weight: 800; }
+  .font-latin { font-family: "Sora Variable", system-ui, sans-serif; }
   h1 { font-weight: 700; } h2 { font-weight: 700; } h3, h4 { font-weight: 600; }
   ::selection { background: rgb(var(--arc) / 0.35); }
   a { transition: color 120ms var(--ease); }
-  :focus-visible { outline: 2px solid rgb(var(--arc)); outline-offset: 2px; border-radius: 6px; }
+  :focus-visible { outline: 2px solid rgb(var(--arc)); outline-offset: 3px; border-radius: 6px; }
   input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: rgb(var(--steel)); border-radius: 8px; border: 2px solid rgb(var(--bg)); }
 
+  .radius-component { border-radius: 16px; }
+  .radius-card { border-radius: 28px; }
+  .radius-pill { border-radius: 99px; }
+  .surface-engineering { border: 1px solid rgb(var(--line)); background: rgb(var(--panel)); box-shadow: 0 12px 36px rgb(0 0 0 / 0.14); }
+  .section-kicker { font-family: var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: rgb(var(--arc)); font-size: 11px; font-weight: 600; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
@@ -79,3 +92,8 @@
     .no-print { display: none !important; }
   }
 }
+
+/* Page entrance: one short, calm motion per navigation (design system motion rule). */
+@keyframes page-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.page-enter { animation: page-enter 320ms cubic-bezier(.2, .8, .2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .page-enter { animation: none; } }

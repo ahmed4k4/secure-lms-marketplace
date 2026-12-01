@@ -137,6 +137,18 @@ export async function createCourseForInstructorAction(_: ActionState, formData: 
   redirect(`/instructor/courses/${created.id}`);
 }
 
+/** Course-level switches: subscription-code-only access and quiz-gated sequential unlock. RLS lets only owners/admins write. */
+export async function updateCourseFlagsAction(courseId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireInstructor();
+  const { t } = await getT();
+  const { data, error } = await supabase.from('courses')
+    .update({ requires_access_code: formData.get('requiresAccessCode') === 'on', sequential_unlock: formData.get('sequentialUnlock') === 'on' })
+    .eq('id', courseId).select('id');
+  if (error || !data?.length) return { error: t('err.forbidden') };
+  revalidatePath(`/instructor/courses/${courseId}`);
+  return ok('msg.saved');
+}
+
 export async function updateCourseAction(courseId: string, _: ActionState, formData: FormData): Promise<ActionState> {
   const { supabase, user } = await requireInstructor();
   const { t } = await getT();
@@ -184,27 +196,20 @@ export async function updatePricingAction(courseId: string, _: ActionState, form
 
 export async function submitForReviewAction(courseId: string): Promise<void> {
   const { supabase } = await requireInstructor();
-  const { count: lessons } = await supabase.from('lessons').select('id', { count: 'exact', head: true }).eq('course_id', courseId);
-  if (!lessons) redirect(`/instructor/courses/${courseId}?error=empty`);
-  const { data: course } = await supabase.from('courses').select('id, category_id, category_request_id, status').eq('id', courseId).maybeSingle();
-  if (!course) redirect('/instructor');
-  if (!course.category_id && !course.category_request_id) redirect(`/instructor/courses/${courseId}?error=category`);
-  let nextStatus: 'category_pending' | 'in_review' = 'in_review';
-  if (course.category_request_id) {
-    const { data: request } = await supabase.from('category_requests').select('status, category_id').eq('id', course.category_request_id).maybeSingle();
-    if (request?.status === 'pending') nextStatus = 'category_pending';
-    else if (request?.status === 'approved' && request.category_id) {
-      await supabase.from('courses').update({ category_id: request.category_id, category_request_id: null }).eq('id', courseId);
-    } else redirect(`/instructor/courses/${courseId}?error=category`);
+  const { error } = await supabase.rpc('submit_course_for_review', { p_course_id: courseId });
+  if (error) {
+    const code = error.message.includes('course_requires_lessons') ? 'empty'
+      : error.message.includes('course_category') ? 'category'
+      : error.code === '42501' ? 'forbidden' : 'category';
+    redirect(`/instructor/courses/${courseId}?error=${code}`);
   }
-  const { error } = await supabase.from('courses').update({ status: nextStatus }).eq('id', courseId);
-  if (error) redirect(`/instructor/courses/${courseId}?error=category`);
   revalidatePath(`/instructor/courses/${courseId}`);
 }
 
 export async function withdrawReviewAction(courseId: string): Promise<void> {
   const { supabase } = await requireInstructor();
-  await supabase.from('courses').update({ status: 'draft' }).eq('id', courseId);
+  const { error } = await supabase.rpc('withdraw_course_review', { p_course_id: courseId });
+  if (error) redirect(`/instructor/courses/${courseId}?error=withdraw`);
   revalidatePath(`/instructor/courses/${courseId}`);
 }
 
@@ -332,14 +337,14 @@ export async function addQuestionAction(courseId: string, quizId: string, _: Act
   const { supabase } = await requireInstructor();
   const p = parseForm(questionSchema, formData);
   if (!p.ok) return fail('err.invalid_input');
-  const opts = [p.data.option1, p.data.option2, p.data.option3, p.data.option4].filter(Boolean) as string[];
-  const options = [p.data.option1, p.data.option2, p.data.option3, p.data.option4]
+  const essay = p.data.kind === 'essay';
+  const options = essay ? [] : [p.data.option1, p.data.option2, p.data.option3, p.data.option4]
     .map((text, i) => (text ? { id: `o${i + 1}`, text } : null))
     .filter(Boolean);
-  if (opts.length < 2) return fail('err.invalid_input');
   const { count } = await supabase.from('questions').select('id', { count: 'exact', head: true }).eq('quiz_id', quizId);
-  const { data: q, error } = await supabase.from('questions').insert({ quiz_id: quizId, prompt: p.data.prompt, options, position: count ?? 0 }).select('id').single();
+  const { data: q, error } = await supabase.from('questions').insert({ quiz_id: quizId, prompt: p.data.prompt, options, position: count ?? 0, kind: p.data.kind, points: p.data.points }).select('id').single();
   if (error || !q) return fail('err.forbidden');
+  if (essay) { revalidatePath(`/instructor/courses/${courseId}/assessments`); return { ok: true }; }   // essays have no answer key
   const { error: kErr } = await supabase.from('question_keys').insert({ question_id: q.id, correct_option_id: `o${p.data.correct}`, explanation: p.data.explanation ?? null });
   if (kErr) {
     await supabase.from('questions').delete().eq('id', q.id);
@@ -347,6 +352,23 @@ export async function addQuestionAction(courseId: string, quizId: string, _: Act
   }
   revalidatePath(`/instructor/courses/${courseId}/assessments`);
   return { ok: true };
+}
+
+/** Grades the essay answers of one attempt (points per essay question + optional feedback). Authorization is enforced inside grade_quiz_attempt(). */
+export async function gradeQuizAttemptAction(courseId: string, attemptId: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireInstructor();
+  const grades: Record<string, { points: number; feedback: string }> = {};
+  for (const [key, value] of formData.entries()) {
+    const m = /^points_([0-9a-f-]{36})$/i.exec(key);
+    if (!m) continue;
+    const points = Number(value);
+    if (!Number.isInteger(points) || points < 0) return fail('err.invalid_input');
+    grades[m[1]!] = { points, feedback: String(formData.get(`feedback_${m[1]}`) ?? '').slice(0, 2000) };
+  }
+  const { error } = await supabase.rpc('grade_quiz_attempt', { p_attempt_id: attemptId, p_grades: grades });
+  if (error) return fail(error.message.includes('invalid_grades') ? 'err.invalid_input' : 'err.forbidden');
+  revalidatePath(`/instructor/courses/${courseId}/assessments`);
+  return { ok: true, message: undefined };
 }
 
 export async function toggleQuizPublishAction(courseId: string, quizId: string, publish: boolean): Promise<void> {
@@ -427,4 +449,23 @@ export async function deleteAnnouncementAction(courseId: string, id: string): Pr
   const { supabase } = await requireInstructor();
   await supabase.from('announcements').delete().eq('id', id).eq('course_id', courseId);
   revalidatePath(`/instructor/courses/${courseId}/students`);
+}
+
+
+/** Re-queues a video whose conversion failed or has been waiting without a worker. Ownership is verified by can_manage_course. */
+export async function retryVideoProcessingAction(courseId: string, lessonId: string): Promise<void> {
+  const { supabase, user } = await requireInstructor();
+  const { data: allowed } = await supabase.rpc('can_manage_course', { p_course_id: courseId });
+  if (!allowed) return;
+  const admin = createAdminClient();
+  const { data: lesson } = await admin.from('lessons').select('id').eq('id', lessonId).eq('course_id', courseId).maybeSingle();
+  const { data: video } = await admin.from('lesson_videos').select('object_key, status').eq('lesson_id', lessonId).maybeSingle();
+  if (!lesson || !video?.object_key || video.status !== 'ready') return;
+  // Close any open (stuck) job first: only one open job per lesson is allowed.
+  await admin.from('video_transcode_jobs').update({ status: 'failed', finished_at: new Date().toISOString(), heartbeat_at: null, last_error: 'Superseded by a manual retry.' }).eq('lesson_id', lessonId).in('status', ['queued', 'processing']);
+  const { error } = await admin.from('video_transcode_jobs').insert({ lesson_id: lessonId, source_key: video.object_key, output_prefix: `hls/${lessonId}/${crypto.randomUUID()}` });
+  if (error) { console.error('[video.retry] enqueue failed', error.message); return; }
+  await admin.from('lesson_videos').update({ processing_status: 'queued', processing_error: null }).eq('lesson_id', lessonId);
+  await audit({ actorId: user.id, action: 'media.processing_retry', entityType: 'lesson', entityId: lessonId });
+  revalidatePath(`/instructor/courses/${courseId}/lessons/${lessonId}`);
 }

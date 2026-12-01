@@ -23,5 +23,6 @@ export const POST = handle(async (req) => {
   }
   await admin.from('video_upload_sessions').update({ status: 'aborted' }).eq('id', session.id).eq('status', 'uploading');
   await admin.from('lesson_videos').update({ status: 'failed', processing_status: 'failed', processing_error: 'Multipart upload was aborted by the uploader.' }).eq('lesson_id', input.lessonId).eq('object_key', session.object_key);
+  await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', input.lessonId).eq('status', 'reserved');
   return json({ ok: true });
-}, { csrf: false });
+});

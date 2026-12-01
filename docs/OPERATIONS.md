@@ -8,8 +8,12 @@
 | `NEXT_PUBLIC_SITE_URL` | public | Canonical origin; used for auth e-mail links and CSRF origin check. |
 | `SUPABASE_SERVICE_ROLE_KEY` | **secret** | Bypasses RLS. Server only. |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | **secret** | Token scoped to one bucket. |
-| `PLAYBACK_HMAC_SECRET` | **secret** | ≥ 32 chars. Watermark IDs and IP hashing. |
+| `PLAYBACK_HMAC_SECRET` | **secret** | ≥ 32 chars. Watermark IDs, IP hashing and signed media-edge bearer tokens; same value in the Cloudflare media-edge Worker. |
+| `MEDIA_EDGE_BASE_URL` | HTTPS endpoint | Production media-edge custom domain; required for production playback and used for encrypted CMAF delivery. |
 | `CRON_SECRET` | **secret** | Authenticates `/api/cron/maintenance`. |
+| `AXINOM_COMMUNICATION_KEY_ID`, `AXINOM_COMMUNICATION_KEY_BASE64` | **secret** | Communication Key ID/value from the Axinom environment; set on web and worker; never expose to browser. |
+| `AXINOM_LICENSE_*_URL`, `AXINOM_FAIRPLAY_CERTIFICATE_URL` | public endpoints | Real Axinom license URLs and registered FairPlay certificate URL over HTTPS. |
+| `AXINOM_LICENSE_DURATION_SECONDS` | server configuration | Non-persistent license duration, 900–43200 seconds; segment access continues to be re-authorized separately. |
 
 The app validates server variables lazily with zod (clear error on first use rather than at build).
 
@@ -64,4 +68,4 @@ The app validates server variables lazily with zod (clear error on first use rat
 4. Notify affected users as legally required.
 
 
-Adaptive HLS worker, Super Admin video settings, wallet subscription renewal, external refund recording and instructor payout lifecycle: see [`VIDEO_AND_FINANCE_1.9.0.md`](./VIDEO_AND_FINANCE_1.9.0.md).
+Multi-DRM encrypted video deployment and upgrade ordering: see [`MULTI_DRM_SECURITY_2.1.0.md`](./MULTI_DRM_SECURITY_2.1.0.md), [`PRODUCTION_REVIEW_2.1.0.md`](./PRODUCTION_REVIEW_2.1.0.md) and [`workers/transcoder/README.md`](../workers/transcoder/README.md). Wallet subscription renewal, external refund recording and instructor payout lifecycle: see [`VIDEO_AND_FINANCE_1.9.0.md`](./VIDEO_AND_FINANCE_1.9.0.md).

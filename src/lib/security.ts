@@ -27,6 +27,8 @@ export function sha256(input: string) {
 }
 
 export function clientIp(headers: Headers): string {
-  const fwd = headers.get('x-forwarded-for');
-  return (fwd?.split(',')[0]?.trim() || headers.get('x-real-ip') || 'unknown').slice(0, 64);
+  // Trust a proxy-normalized client address only. X-Forwarded-For is client-spoofable
+  // unless the edge proxy overwrites it; never prefer its first arbitrary value.
+  const candidate = headers.get('cf-connecting-ip') ?? headers.get('x-real-ip') ?? '';
+  return /^[0-9a-f:.]{2,64}$/i.test(candidate) ? candidate : 'unknown';
 }

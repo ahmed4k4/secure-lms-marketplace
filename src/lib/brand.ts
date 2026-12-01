@@ -1,4 +1,4 @@
-/** Brand constants taken from the Archai Design System v2.0 (channels table). */
+/** Brand constants taken from the Archai Design System V4 — Software channel (channels table). */
 export const BRAND = {
   name: 'Archai Academy',
   company: 'Archai Solutions',

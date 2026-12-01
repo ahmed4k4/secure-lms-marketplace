@@ -1,6 +1,7 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor, requirePermission } from '@/lib/auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { audit } from '@/lib/audit';
 import type { ActionState } from '@/lib/validation';
 
@@ -89,10 +90,7 @@ export async function reviewRefundAction(refundId: string, decision: 'approve' |
   return { ok: true, message: decision === 'approve' ? (order.provider === 'wallet' ? 'تم الاسترداد وإبطال صلاحية الكورس المرتبط بالطلب.' : 'تم توثيق الاسترداد الخارجي وإلغاء الوصول. التوثيق لا ينفّذ عملية الدفع بنفسه.') : 'تم رفض الطلب مع حفظ سبب الرفض.' };
 }
 
-export async function runSettlementAction(previousState: ActionState, formData: FormData): Promise<ActionState> {
-  // This action does not need submitted fields, but the ActionForm contract provides them.
-  void previousState;
-  void formData;
+export async function runSettlementAction(_: ActionState, _formData: FormData): Promise<ActionState> {
   const { admin, user } = await requirePermission('users.manage');
   const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await admin.rpc('settle_instructor_earnings', { p_cutoff: cutoff, p_actor_id: user.id });

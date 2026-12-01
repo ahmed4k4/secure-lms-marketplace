@@ -55,7 +55,8 @@ Requires real Supabase + R2 credentials and a browser. Use two instructors (A, B
 
 ## Current hardening checks
 
-- `npm run verify:static`: checks ordered migrations, translation key parity, one-role invariant, removal of application MFA/TOTP flows, and same-origin/R2 cover upload wiring. This is a fast structural check only.
+- `npm run verify:static`: checks ordered migrations through 0023, translation key parity, one-role invariant, removal of application MFA/TOTP flows, protected media edge/DRM wiring, quota reservations and same-origin upload controls. This is a fast structural check only.
+- `node scripts/test-media-edge.mjs`: smoke tests missing/invalid bearer tokens, cross-origin requests, cache headers, exact private R2 object keys and traversal rejection. It does not prove a deployed Cloudflare Worker or live R2 binding works.
 - `tests/unit/media-rules.test.ts`: additionally verifies JPEG/PNG/WebP magic bytes and rejects SVG/HTML cover payloads.
 - `tests/db/rls.test.ts`: additionally verifies the unique single-role constraint and that a course held for a proposed category cannot bypass the approval gate, while allowing the instructor to select an existing category instead.
 
@@ -66,3 +67,15 @@ Requires real Supabase + R2 credentials and a browser. Use two instructors (A, B
 - Verify covers are served via the configured public R2 host through the Next.js image optimizer.
 - Open a lesson and confirm the initial render does not request Q&A until the Q&A tab is opened; the Q&A endpoint must return 401 without a session and 403 without current course access.
 - Compare database query timings before/after migration `0014_performance_indexes.sql` using Supabase Query Performance.
+
+
+### Isolated worker smoke tests
+
+- `npm run test:media-edge`: rejects missing/invalid HMACs, unexpected origins, query/cookie/range abuse, and unsafe object paths before reading the private R2 binding.
+- `npm run test:transcoder`: validates rendition selection for low-resolution, odd-height, capped and invalid sources so the generated names match the edge allow-list.
+- `npm run check` includes both scripts after typecheck, lint and Vitest.
+
+
+## Staging load test
+
+A k6 harness is available at `tests/load/k6-smoke.js`. See `tests/load/README.md` for public catalog and authorized playback-grant examples. Use disposable staging users and one unique account per playback VU. The harness measures API grant and catalog latency; it does not replace browser DRM playback or a representative production traffic test.

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Award, BookOpen, CheckCircle2, Play } from 'lucide-react';
+import { RedeemCode } from '@/components/redeem-code';
 import { requireUser } from '@/lib/auth';
 import { getT } from '@/lib/i18n';
 import { CourseCover } from '@/components/course-card';
@@ -50,12 +51,16 @@ export default async function DashboardPage() {
 
       <ul className="grid grid-cols-3 gap-3">
         {stats.map(([Icon, n, label]) => (
-          <li key={label} className="flex items-center gap-4 rounded-lg border border-border bg-card p-4">
+          <li key={label} className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
             <IconBox size={48}><Icon className="h-5 w-5" strokeWidth={1.75} /></IconBox>
-            <div><p dir="ltr" className="num text-2xl font-semibold">{n}</p><p className="text-xs text-muted-foreground">{label}</p></div>
+            <div className="min-w-0"><p dir="ltr" className="num text-2xl font-semibold">{n}</p><p className="text-xs leading-snug text-muted-foreground">{label}</p></div>
           </li>
         ))}
       </ul>
+
+      <p><Link href="/dashboard/results" className="text-sm font-semibold text-arc underline">{t('dash.results_link')} →</Link></p>
+
+      <RedeemCode compact />
 
       {enrollments?.length ? (
         <section aria-labelledby="mine"><h2 id="mine" className="mb-4 text-2xl">{t('dash.my_courses')}</h2>

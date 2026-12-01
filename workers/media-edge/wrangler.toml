@@ -1,0 +1,17 @@
+name = "archai-academy-media-edge"
+main = "index.mjs"
+compatibility_date = "2026-11-07"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "lms-course-videos"
+
+[vars]
+# Replace with the exact HTTPS origin of the deployed LMS. Do not use a wildcard.
+APP_ORIGIN = "https://academy.example.com"
+
+# Configure a Cloudflare custom domain/route for the Worker before setting
+# MEDIA_EDGE_BASE_URL in the LMS environment. Set PLAYBACK_HMAC_SECRET with:
+#   npx wrangler secret put PLAYBACK_HMAC_SECRET
+# The value must exactly match the LMS PLAYBACK_HMAC_SECRET.

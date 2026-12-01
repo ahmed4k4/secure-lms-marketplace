@@ -1,11 +1,11 @@
 'use client';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardBody } from '@/components/ui/primitives';
+import { Alert, Card, CardBody, Textarea } from '@/components/ui/primitives';
 import { useT } from '@/lib/i18n/provider';
 
-type Q = { id: string; prompt: string; options: { id: string; text: string }[] };
-type Result = { score_percent: number; passed: boolean; results: { question_id: string; correct: boolean; explanation: string | null }[] };
+type Q = { id: string; prompt: string; kind?: 'mcq' | 'essay'; points?: number; options: { id: string; text: string }[] };
+type Result = { score_percent: number; passed: boolean; review_status?: 'graded' | 'pending'; results: { question_id: string; correct: boolean; explanation: string | null }[] };
 
 export function QuizTaker({ quizId, questions }: { quizId: string; questions: Q[] }) {
   const { t } = useT();
@@ -13,7 +13,7 @@ export function QuizTaker({ quizId, questions }: { quizId: string; questions: Q[
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const complete = questions.every((q) => answers[q.id]);
+  const complete = questions.every((q) => (q.kind === 'essay' ? (answers[q.id] ?? '').trim().length > 0 : answers[q.id]));
 
   async function submit() {
     setBusy(true);
@@ -30,7 +30,10 @@ export function QuizTaker({ quizId, questions }: { quizId: string; questions: Q[
 
   return (
     <div className="space-y-4">
-      {result && (
+      {result && result.review_status === 'pending' && (
+        <Alert tone="warn"><p className="font-medium">{t('quiz.pending_review')}</p></Alert>
+      )}
+      {result && result.review_status !== 'pending' && (
         <Alert tone={result.passed ? 'success' : 'warn'}>
           <p className="font-medium">{result.passed ? t('quiz.passed') : t('quiz.failed')}</p>
           <p>{t('quiz.score', { score: result.score_percent })}</p>
@@ -44,6 +47,9 @@ export function QuizTaker({ quizId, questions }: { quizId: string; questions: Q[
             <CardBody>
               <fieldset disabled={!!result}>
                 <legend className="mb-3 font-medium">{i + 1}. {q.prompt}</legend>
+                {q.kind === 'essay' ? (
+                  <Textarea name={q.id} rows={6} maxLength={8000} dir="auto" value={answers[q.id] ?? ''} placeholder={t('quiz.essay_placeholder')} aria-label={t('quiz.essay_answer')} onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))} />
+                ) : (
                 <div className="space-y-2">
                   {q.options.map((o) => (
                     <label key={o.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted has-[:checked]:border-primary has-[:checked]:bg-primary/5">
@@ -52,6 +58,7 @@ export function QuizTaker({ quizId, questions }: { quizId: string; questions: Q[
                     </label>
                   ))}
                 </div>
+                )}
               </fieldset>
               {r && (
                 <p className={`mt-3 text-sm ${r.correct ? 'text-success' : 'text-destructive'}`}>

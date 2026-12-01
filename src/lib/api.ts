@@ -52,12 +52,53 @@ export function handle<C = unknown>(fn: (req: NextRequest, ctx: C) => Promise<Re
   };
 }
 
-export async function readJson(req: NextRequest): Promise<unknown> {
+export async function readJson(req: NextRequest, maxBytes = 1024 * 1024): Promise<unknown> {
+  const length = Number(req.headers.get('content-length') ?? 0);
+  if (Number.isFinite(length) && length > maxBytes) throw new ApiError(413, 'BODY_TOO_LARGE', 'Request body is too large.');
+  if (!req.body) throw new ApiError(400, 'INVALID_JSON', 'Body must be valid JSON.');
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    return await req.json();
-  } catch {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ApiError(413, 'BODY_TOO_LARGE', 'Request body is too large.');
+      }
+      chunks.push(value);
+    }
+    const raw = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    return JSON.parse(raw.toString('utf8')) as unknown;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(400, 'INVALID_JSON', 'Body must be valid JSON.');
   }
+}
+
+export async function readBoundedFormData(req: NextRequest, maxBytes: number): Promise<FormData> {
+  const length = Number(req.headers.get('content-length') ?? 0);
+  if (Number.isFinite(length) && length > maxBytes) throw new ApiError(413, 'BODY_TOO_LARGE', 'Request body is too large.');
+  if (!req.body) throw new ApiError(400, 'INVALID_FORM', 'Request body is missing.');
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new ApiError(413, 'BODY_TOO_LARGE', 'Request body is too large.');
+    }
+    chunks.push(value);
+  }
+  const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  const replay = new Request(req.url, { method: req.method, headers: req.headers, body: bytes });
+  try { return await replay.formData(); }
+  catch { throw new ApiError(400, 'INVALID_FORM', 'Choose a valid form upload and try again.'); }
 }
 
 /** Server-verified identity. Never trusts anything sent by the browser. */

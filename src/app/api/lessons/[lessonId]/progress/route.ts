@@ -29,7 +29,7 @@ export const PUT = handle<Ctx>(async (req, { params }) => {
   }
   if (body.sessionId) {
     // Heartbeat for the concurrent-stream limiter.
-    await createAdminClient().from('playback_sessions').update({ last_seen_at: new Date().toISOString() }).eq('session_id', body.sessionId).eq('user_id', user.id);
+    await createAdminClient().from('playback_sessions').update({ last_seen_at: new Date().toISOString() }).eq('session_id', body.sessionId).eq('user_id', user.id).eq('lesson_id', lessonId);
   }
   return json({ ok: true });
 });

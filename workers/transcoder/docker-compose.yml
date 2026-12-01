@@ -1,0 +1,33 @@
+# Run from the PROJECT ROOT:  docker compose -f workers/transcoder/docker-compose.yml --env-file workers/transcoder/.env.transcoder up -d --build
+services:
+  transcoder:
+    build:
+      context: ../..
+      dockerfile: workers/transcoder/Dockerfile
+    image: archai-lms-transcoder:2.2.0
+    container_name: archai-lms-transcoder
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs:
+      - /run:rw,noexec,nosuid,size=64m
+    volumes:
+      - transcoder-work:/tmp
+    mem_limit: ${TRANSCODER_MEMORY:-4g}
+    cpus: ${TRANSCODER_CPUS:-2}
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?missing}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?missing}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:?missing}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?missing}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?missing}
+      R2_BUCKET: ${R2_BUCKET:?missing}
+      AXINOM_COMMUNICATION_KEY_ID: ${AXINOM_COMMUNICATION_KEY_ID:?missing}
+      AXINOM_COMMUNICATION_KEY_BASE64: ${AXINOM_COMMUNICATION_KEY_BASE64:?missing}
+      TRANSCODER_MAX_JOBS: ${TRANSCODER_MAX_JOBS:-1}
+      TRANSCODER_POLL_MS: ${TRANSCODER_POLL_MS:-2500}
+      FFMPEG_PRESET: ${FFMPEG_PRESET:-faster}
+      DRM_PROTECTION_SCHEME: ${DRM_PROTECTION_SCHEME:-cenc}
+volumes:
+  transcoder-work:

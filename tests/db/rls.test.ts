@@ -19,22 +19,18 @@ beforeAll(async () => {
     await q(`insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)`,
       [id(i), `${email}@example.test`, JSON.stringify({ full_name: `User ${email}`, locale: 'ar' })]);
   }
-  // The auth.users trigger assigns every new account the least-privileged student role.
-  // Replace that default role before assigning the intended fixture role, preserving the
-  // database invariant that each account has exactly one platform role.
-  await q(`delete from user_roles where user_id = any($1::uuid[])`, [[ADMIN, INSTR_A, INSTR_B]]);
-  await q(`insert into user_roles (user_id, role_id) select $1, id from roles where key = 'super_admin'`, [ADMIN]);
+  await q(`update user_roles set role_id = (select id from roles where key = 'super_admin') where user_id = $1`, [ADMIN]);
   for (const u of [INSTR_A, INSTR_B]) {
-    await q(`insert into user_roles (user_id, role_id) select $1, id from roles where key = 'instructor'`, [u]);
+    await q(`update user_roles set role_id = (select id from roles where key = 'instructor') where user_id = $1`, [u]);
     await q(`insert into instructor_profiles (user_id, headline) values ($1, 'Teacher')`, [u]);
   }
   await q(`insert into categories (id, slug, name_en, name_ar) values ($1,'existing-category-test','Existing category','تصنيف موجود')`, [EXISTING_CATEGORY]);
   await q(`insert into category_requests (id, slug, name_en, name_ar, requested_by, status) values ($1,'proposed-category-test','Proposed category','تصنيف مقترح',$2,'pending')`, [REQ_CATEGORY, INSTR_A]);
   await q(`insert into courses (id, slug, title, status, access_type, created_by, category_request_id) values ($1,'category-hold','Course waiting on category','draft','free',$2,$3)`, [C_CATEGORY_HOLD, INSTR_A, REQ_CATEGORY]);
-  await q(`insert into courses (id, slug, title, status, access_type, created_by, published_at, category_id) values
-    ($1,'free-a','Free course A','published','free',$4, now(), null),
-    ($2,'draft-a','Draft course A','draft','free',$4, null, $6),
-    ($3,'paid-b','Paid course B','published','paid',$5, now(), null)`, [C_FREE_A, C_DRAFT_A, C_PAID_B, INSTR_A, INSTR_B, EXISTING_CATEGORY]);
+  await q(`insert into courses (id, slug, title, status, access_type, created_by, published_at) values
+    ($1,'free-a','Free course A','published','free',$4, now()),
+    ($2,'draft-a','Draft course A','draft','free',$4, null),
+    ($3,'paid-b','Paid course B','published','paid',$5, now())`, [C_FREE_A, C_DRAFT_A, C_PAID_B, INSTR_A, INSTR_B]);
   await q(`insert into courses (id, slug, title, status, access_type, created_by) values ($1,'pricing-test','Pricing test course','draft','free',$2)`, [C_PRICING, INSTR_A]);
   await q(`insert into sections (id, course_id, title) values ($1,$2,'Intro')`, [SEC_A, C_FREE_A]);
   await q(`insert into lessons (id, section_id, title, is_free_preview) values ($1,$2,'Preview',true), ($3,$2,'Locked',false)`, [L_PREVIEW, SEC_A, L_LOCKED]);
@@ -125,29 +121,45 @@ describe('course pricing model configuration', () => {
 });
 
 describe('publishing workflow', () => {
-  it('a held course cannot bypass approval while its proposed category is still pending', async () => {
-    await expect(as(db, { sub: INSTR_A }, (x) => x(`update courses set status='in_review' where id=$1 returning status`, [C_CATEGORY_HOLD]))).rejects.toThrow(/invalid_status_transition/);
+  const submit = (who: string, course: string) => as(db, { sub: who }, (x) => x(`select public.submit_course_for_review($1) as s`, [course]));
+  const withLesson = async (course: string, sec: string, lesson: string) => {
+    await q(`insert into sections (id, course_id, title) values ($1,$2,'S') on conflict do nothing`, [sec, course]);
+    await q(`insert into lessons (id, section_id, title) values ($1,$2,'L') on conflict do nothing`, [lesson, sec]);
+  };
+
+  it('a course with a pending proposed category is held, never sent to review', async () => {
+    await withLesson(C_CATEGORY_HOLD, id(250), id(350));
+    expect(await submit(INSTR_A, C_CATEGORY_HOLD)).toEqual([{ s: 'category_pending' }]);
   });
-  it('an instructor may replace a pending proposal with an existing approved category and continue to review', async () => {
+  it('an instructor may swap a pending proposal for an approved category and then submit to review', async () => {
+    await withLesson(C_CATEGORY_HOLD, id(250), id(350));
     const rows = await as(db, { sub: INSTR_A }, async (x) => {
-      await x(`update courses set status='category_pending' where id=$1`, [C_CATEGORY_HOLD]);
       await x(`update courses set category_id=$1, category_request_id=null where id=$2`, [EXISTING_CATEGORY, C_CATEGORY_HOLD]);
-      return x(`update courses set status='in_review' where id=$1 returning status, category_id`, [C_CATEGORY_HOLD]);
+      return x(`select public.submit_course_for_review($1) as s`, [C_CATEGORY_HOLD]);
     });
-    expect(rows).toEqual([{ status: 'in_review', category_id: EXISTING_CATEGORY }]);
+    expect(rows).toEqual([{ s: 'in_review' }]);
   });
-  it('instructors cannot publish; they can submit for review', async () => {
-    await expect(as(db, { sub: INSTR_A }, (x) => x(`update courses set status='published' where id=$1`, [C_DRAFT_A]))).rejects.toThrow(/invalid_status_transition/);
-    const r = await as(db, { sub: INSTR_A }, (x) => x(`update courses set status='in_review' where id=$1 returning status`, [C_DRAFT_A]));
-    expect(r).toEqual([{ status: 'in_review' }]);
+  it('instructors cannot write workflow state directly; they can only submit through the RPC', async () => {
+    await expect(as(db, { sub: INSTR_A }, (x) => x(`update courses set status='published' where id=$1`, [C_DRAFT_A]))).rejects.toThrow(/permission denied/i);
+    await expect(as(db, { sub: INSTR_A }, (x) => x(`update courses set status='in_review' where id=$1`, [C_DRAFT_A]))).rejects.toThrow(/permission denied/i);
+    await q(`update courses set category_id=$1 where id=$2`, [EXISTING_CATEGORY, C_DRAFT_A]);
+    expect(await submit(INSTR_A, C_DRAFT_A)).toEqual([{ s: 'in_review' }]);
   });
   it('instructors cannot forge published_at / rejection_reason', async () => {
-    const r = await as(db, { sub: INSTR_A }, (x) => x(`update courses set published_at=now(), rejection_reason='x' where id=$1 returning published_at, rejection_reason`, [C_DRAFT_A]));
-    expect(r).toEqual([{ published_at: null, rejection_reason: null }]);
+    await expect(as(db, { sub: INSTR_A }, (x) => x(`update courses set published_at=now(), rejection_reason='x' where id=$1`, [C_DRAFT_A]))).rejects.toThrow(/permission denied/i);
   });
-  it('admin publication permission is enforced by role and permission, not by a second-factor claim', async () => {
-    const result = await as(db, { sub: ADMIN }, (x) => x(`update courses set status='published' where id=$1 returning status, published_at is not null as stamped`, [C_DRAFT_A]));
-    expect(result).toEqual([{ status: 'published', stamped: true }]);
+  it('another instructor cannot submit a course they do not own', async () => {
+    await expect(submit(INSTR_B, C_DRAFT_A)).rejects.toThrow();
+  });
+  it('publication is performed server-side with the service role after the app checks role and permission', async () => {
+    await db.exec('begin');
+    try {
+      await db.exec('set local role service_role');
+      const out = (await db.query(`update courses set status='published', published_at=now() where id=$1 returning status, published_at is not null as stamped`, [C_DRAFT_A])).rows;
+      expect(out).toEqual([{ status: 'published', stamped: true }]);
+    } finally {
+      await db.exec('rollback');
+    }
   });
 });
 

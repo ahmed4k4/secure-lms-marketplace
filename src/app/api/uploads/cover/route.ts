@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { NextRequest } from 'next/server';
-import { ApiError, handle, json, requireApiUser } from '@/lib/api';
+import { ApiError, handle, json, readBoundedFormData, requireApiUser } from '@/lib/api';
 import { COVER_TYPES, sniffCover } from '@/lib/media-rules';
 import { uploadCoverObject } from '@/lib/r2';
 import { enforceRateLimit } from '@/lib/rate-limit';
@@ -13,8 +13,6 @@ const MAX_COVER_BYTES = 4 * 1024 * 1024;
 export const POST = handle(async (req: NextRequest) => {
   const { supabase, user } = await requireApiUser();
   await enforceRateLimit(`cover-upload:${user.id}`, 3600, 30);
-  const contentLength = Number(req.headers.get('content-length') ?? 0);
-  if (contentLength > MAX_COVER_BYTES + 128 * 1024) throw new ApiError(413, 'COVER_TOO_LARGE', 'Cover images must be 4 MB or smaller.');
   const { data: roleRows, error: roleError } = await supabase.from('user_roles').select('roles(key)').eq('user_id', user.id);
   if (roleError) throw new ApiError(503, 'ROLE_CHECK_FAILED', 'Unable to verify account permissions.');
   const roles = (roleRows ?? []).map((row: any) => Array.isArray(row.roles) ? row.roles[0]?.key : row.roles?.key).filter(Boolean);
@@ -25,8 +23,7 @@ export const POST = handle(async (req: NextRequest) => {
     if (error || instructor?.status !== 'active') throw new ApiError(403, 'INSTRUCTOR_NOT_ACTIVE', 'Instructor approval or activation is required to upload course covers.');
   }
 
-  let form: FormData;
-  try { form = await req.formData(); } catch { throw new ApiError(400, 'INVALID_FORM', 'Choose an image file and try again.'); }
+  const form = await readBoundedFormData(req, MAX_COVER_BYTES + 128 * 1024);
   const file = form.get('file');
   if (!(file instanceof File)) throw new ApiError(400, 'COVER_REQUIRED', 'Choose a cover image first.');
   if (file.size < 1 || file.size > MAX_COVER_BYTES) throw new ApiError(413, 'COVER_TOO_LARGE', 'Cover images must be between 1 byte and 4 MB.');

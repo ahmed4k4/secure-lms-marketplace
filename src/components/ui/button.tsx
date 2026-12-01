@@ -10,7 +10,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: 'bg-primary text-primary-foreground hover:brightness-110 hover:shadow-[var(--glow)]',
-        accent: 'bg-copper text-accent-foreground hover:brightness-110',
+        accent: 'bg-arc text-on-arc hover:brightness-110 hover:shadow-[var(--glow)]',
         outline: 'border border-border bg-transparent text-foreground hover:border-arc hover:text-arc',
         ghost: 'text-silver hover:bg-steel hover:text-foreground',
         destructive: 'bg-err text-accent-foreground hover:brightness-110',

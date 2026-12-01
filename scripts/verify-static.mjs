@@ -73,12 +73,47 @@ assert(fs.existsSync('src/api/account/avatar/route.ts') || fs.existsSync('src/ap
 assert(fs.existsSync('supabase/migrations/0018_hls_transcoding_and_playback_audit.sql'), 'HLS and playback audit migration missing');
 assert(fs.existsSync('supabase/migrations/0019_wallet_subscriptions_payouts_refunds.sql'), 'subscription and finance migration missing');
 assert(fs.existsSync('supabase/migrations/0020_video_controls_and_finance_hardening.sql'), 'video controls and finance hardening migration missing');
-assert(read('src/components/video-player.tsx').includes("import('hls.js')") && read('src/components/video-player.tsx').includes('currentLevel = next'), 'Video player must load HLS and support quality selection.');
-assert(read('workers/transcoder/transcode.mjs').includes("'-hls_playlist_type', 'vod'") && read('workers/transcoder/transcode.mjs').includes('heartbeat_at'), 'Transcoder must produce HLS VOD and maintain queue heartbeats.');
+assert(fs.existsSync('supabase/migrations/0021_multi_drm_security.sql'), 'Multi-DRM database migration missing.');
+assert(read('src/components/video-player.tsx').includes('selectVariantTrack') && read('src/components/video-player.tsx').includes('X-AxDRM-Message'), 'Video player must enforce Axinom DRM licensing and quality selection.');
+assert(read('workers/transcoder/transcode.mjs').includes('--enable_raw_key_encryption') && read('workers/transcoder/transcode.mjs').includes("'Widevine,PlayReady,FairPlay'") && read('workers/transcoder/transcode.mjs').includes('PROTECTION_SCHEME') && read('workers/transcoder/transcode.mjs').includes('wrapContentKey'), 'Transcoder must create real multi-DRM encrypted output without persisting clear content keys.');
+assert(read('src/lib/hls-stream.ts').includes('presignGet') && read('src/lib/hls-stream.ts').includes('sessionId') && read('src/lib/hls-stream.ts').includes('rewriteDashManifest'), 'Media delivery must re-authorize protected segments and rewrite HLS/DASH manifests.');
+assert(read('src/lib/hls-stream.ts').includes('METHOD=SAMPLE-AES') && read('src/lib/hls-stream.ts').includes('expectedPrefix.test(outputPrefix)') && read('src/lib/hls-stream.ts').includes('<BaseURL\\b'), 'Manifests must require encrypted HLS signaling, constrain object prefixes, and reject unsafe DASH base locations.');
+assert(read('src/lib/drm/axinom.ts').includes('license: { duration: licenseDurationSeconds, allow_persistence: false }') && !read('src/lib/drm/axinom.ts').includes('start_datetime: begin, duration:'), 'Axinom licenses must not combine mutually exclusive duration and absolute-time options.');
+assert(read('workers/transcoder/transcode.mjs').includes("processing_status: 'processing', stream_manifest_key: null") && read('workers/transcoder/transcode.mjs').includes("processing_status: terminal ? 'failed' : 'queued'"), 'The transcoder must fail closed and clear stale protected output on start and failure.');
+assert(read('src/lib/drm/axinom.ts').includes('map(({ id, encrypted_key }) => ({ id, encrypted_key }))'), 'Only Axinom-supported wrapped-key fields may enter the signed entitlement message.');
 assert(read('src/app/admin/settings/page.tsx').includes('hls_max_height') && read('src/actions/admin.ts').includes("requirePermission('admins.manage')"), 'Only the Super Admin should control global video processing/security settings.');
 assert(fs.existsSync('src/app/admin/finance/page.tsx') && read('src/app/admin/finance/page.tsx').includes('reviewPayoutAction'), 'Admin finance review console missing.');
 assert(read('src/app/api/cron/maintenance/route.ts').includes("admin.rpc('renew_wallet_subscriptions')") && read('src/app/api/cron/maintenance/route.ts').includes("admin.rpc('settle_instructor_earnings'"), 'Daily maintenance must renew wallet subscriptions and settle eligible earnings.');
 assert(fs.existsSync('src/app/api/uploads/multipart/abort/route.ts'), 'Multipart upload cleanup endpoint missing.');
+
+
+assert(fs.existsSync('supabase/migrations/0022_security_and_scale_hardening.sql'), 'Atomic playback reservation and course workflow hardening migration missing.');
+assert(fs.existsSync('supabase/migrations/0023_scale_capacity_and_limits.sql'), 'Capacity defaults and aggregate quota migration missing.');
+assert(read('src/lib/media.ts').includes("rpc('reserve_playback_session'") && read('supabase/migrations/0022_security_and_scale_hardening.sql').includes('pg_advisory_xact_lock'), 'Playback stream limits must be reserved atomically in Postgres.');
+assert(read('src/actions/instructor.ts').includes("rpc('submit_course_for_review'") && read('src/actions/instructor.ts').includes("rpc('withdraw_course_review'"), 'Instructor workflow transitions must use ownership-checked server functions.');
+assert(read('src/lib/api.ts').includes('readBoundedFormData') && read('src/app/api/account/avatar/route.ts').includes('readBoundedFormData'), 'Multipart API parsing must enforce streamed request-body limits.');
+assert(fs.existsSync('workers/media-edge/index.mjs') && fs.existsSync('workers/media-edge/wrangler.toml'), 'Cloudflare encrypted-media edge worker missing.');
+assert(read('src/components/video-player.tsx').includes("import('shaka-player')") && !read('src/components/video-player.tsx').includes('cdn.jsdelivr.net'), 'Shaka player must be self-hosted from the pinned package, not a runtime CDN script.');
+assert(read('src/lib/media.ts').includes("rpc('reserve_instructor_video_upload'") && read('supabase/migrations/0023_scale_capacity_and_limits.sql').includes('instructor_video_storage_usage'), 'Instructor storage quota checks must use atomic database reservations and an aggregate query.');
+assert(read('workers/transcoder/transcode.mjs').includes('HeadObjectCommand') && read('workers/transcoder/transcode.mjs').includes('statfs') && read('workers/transcoder/transcode.mjs').includes('durationSeconds > maxDurationSeconds'), 'Transcoder must validate source size, scratch disk and duration before encoding.');
+assert(read('src/lib/security.ts').includes('cf-connecting-ip') && !read('src/lib/security.ts').includes("fwd?.split(',')[0]"), 'IP heuristics must not trust arbitrary first X-Forwarded-For values.');
+assert(read('src/app/globals.css').includes('--font-display-ar') && read('src/app/globals.css').includes('--font-tech-display') && read('src/app/layout.tsx').includes('@fontsource-variable/unbounded'), 'Archai typography tokens and Unbounded must be installed and loaded.');
+assert(read('next.config.mjs').includes("'X-Frame-Options'") && read('next.config.mjs').includes("'Strict-Transport-Security'"), 'Baseline security response headers must be configured.');
+
+
+assert(read('supabase/migrations/0023_scale_capacity_and_limits.sql').includes('reserve_instructor_video_upload') && read('supabase/migrations/0023_scale_capacity_and_limits.sql').includes('video_upload_reservations') && read('supabase/migrations/0023_scale_capacity_and_limits.sql').includes('pg_advisory_xact_lock'), 'Video quota reservations must be atomic in Postgres.');
+assert(read('src/lib/media.ts').includes("rpc('reserve_instructor_video_upload'") && read('src/lib/media.ts').includes("status: 'committed'") && read('src/lib/media.ts').includes("status: 'cancelled'"), 'Upload sessions must reserve, commit and cancel storage quota.');
+assert(read('src/app/api/uploads/multipart/abort/route.ts').includes("video_upload_reservations") && read('src/app/api/cron/maintenance/route.ts').includes("video_upload_reservations"), 'Aborted and expired video uploads must release quota reservations.');
+assert(read('src/lib/media.ts').includes('MEDIA_EDGE_NOT_CONFIGURED') && read('src/lib/media.ts').includes('NODE_ENV') , 'Production playback must fail closed when scalable media-edge delivery is not configured.');
+assert(read('src/components/site-header.tsx').includes("t('nav.wallet')") && read('src/lib/i18n/ar.ts').includes("'nav.wallet'") && read('src/lib/i18n/en.ts').includes("'nav.wallet'"), 'Wallet navigation must be localized for Arabic and English.');
+assert(read('tailwind.config.ts').includes("card: '28px'") && read('tailwind.config.ts').includes("component: '16px'") && read('tailwind.config.ts').includes("pill: '99px'"), 'Archai V4 semantic component radii must be present.');
+assert(read('docs/ARCHAI_DESIGN_SYSTEM_V4.md').includes('#2ED2FF') && read('docs/ARCHAI_DESIGN_SYSTEM_V4.md').includes('Readex Pro'), 'Archai Design System V4 brand documentation missing.');
+
+assert(read('src/lib/csp.ts').includes('imageOrigins') && read('src/middleware.ts').includes('imageUrls: [process.env.R2_COVERS_PUBLIC_URL'), 'CSP must allow only the configured HTTPS public covers origin for uploaded avatars and covers.');
+assert(read('src/app/api/account/avatar/route.ts').includes('ownAvatarObjectKey') && read('src/lib/r2.ts').includes('export function ownAvatarObjectKey'), 'Avatar uploads must clean up only the previous managed avatar after a successful profile update.');
+assert(read('src/actions/account.ts').includes('locale: p.data.locale') && !read('src/actions/account.ts').includes('avatar_url: p.data.avatarUrl'), 'Profile updates must not accept arbitrary external avatar URLs; use the validated image upload route.');
+assert(fs.existsSync('workers/transcoder/renditions.mjs') && read('workers/transcoder/transcode.mjs').includes('renditionHeights(sourceHeight, configuredCap)'), 'Transcoder rendition paths must always use media-edge allow-listed heights.');
+assert(fs.existsSync('scripts/test-rendition-heights.mjs'), 'Low-resolution rendition regression tests missing.');
 
 const tsFiles = walk('src');
 if (errors.length) {
@@ -86,6 +121,6 @@ if (errors.length) {
   for (const error of errors) console.error(`- ${error}`);
   process.exitCode = 1;
 } else {
-  console.log(`Static verification passed: ${tsFiles.length} TypeScript/TSX files, ${migrations.length} SQL migrations, bilingual dictionary parity, no application MFA/TOTP, single-role constraint, rate-limited same-origin cover upload, category hold workflow, free/one-time/subscription plan configuration, and responsive search and performance paths, repaired admin account directory, instructor-owned admin course creation, assessment dashboard checks, HLS transcoding and rendition selection, Super Admin video controls, multi-currency payout reservations, wallet subscriptions/refunds, finance-console, heartbeat-recovery, and daily renewal/settlement checks; explicit server-only service_role grants. This is not a substitute for typecheck, SQL integration tests, lint, or production build.`);
+  console.log(`Static verification passed: ${tsFiles.length} TypeScript/TSX files, ${migrations.length} SQL migrations, bilingual dictionary parity, no application MFA/TOTP, single-role constraint, rate-limited same-origin cover upload, category hold workflow, free/one-time/subscription plan configuration, and responsive search and performance paths, repaired admin account directory, instructor-owned admin course creation, assessment dashboard checks, Multi-DRM encryption and license tokens, re-authorized encrypted segment delivery, protected DASH/HLS manifests, Super Admin video controls, multi-currency payout reservations, wallet subscriptions/refunds, finance-console, heartbeat-recovery, and daily renewal/settlement checks; explicit server-only service_role grants. This is not a substitute for typecheck, SQL integration tests, lint, or production build.`);
 }
 

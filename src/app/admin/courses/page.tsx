@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { requirePermission } from '@/lib/auth';
 import { getT } from '@/lib/i18n';
-import { reviewCourseAction } from '@/actions/admin';
+import { deleteCourseAsAdminAction, reviewCourseAction } from '@/actions/admin';
 import { ActionForm } from '@/components/action-form';
 import { Badge, EmptyState, Input, Select } from '@/components/ui/primitives';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -36,6 +36,7 @@ export default async function AdminCourses({ searchParams }: { searchParams: Pro
             {c.status === 'in_review' && <><ActionForm action={reviewCourseAction.bind(null, c.id, 'approve')} submitLabel={t('admin.approve')}><span className="sr-only">{c.title}</span></ActionForm><ActionForm action={reviewCourseAction.bind(null, c.id, 'reject')} submitLabel={t('admin.reject')} variant="destructive" className="flex flex-wrap gap-2">{reasonInput}</ActionForm></>}
             {c.status === 'category_pending' && <span className="text-sm text-muted-foreground">{locale === 'ar' ? 'بانتظار اعتماد التصنيف من صفحة التصنيفات.' : 'Waiting for category approval in Categories.'}</span>}
             {c.status === 'published' && <><ActionForm action={reviewCourseAction.bind(null, c.id, 'suspend')} submitLabel={t('admin.suspend')} variant="destructive" className="flex flex-wrap gap-2">{reasonInput}</ActionForm><ActionForm action={reviewCourseAction.bind(null, c.id, 'archive')} submitLabel={t('admin.archive')} variant="outline"><span className="sr-only">{c.title}</span></ActionForm></>}
+            {c.status !== 'published' && <ActionForm action={deleteCourseAsAdminAction.bind(null, c.id)} submitLabel={t('codes.delete')} variant="destructive"><span className="sr-only">{c.title}</span></ActionForm>}
             {['suspended', 'archived', 'rejected'].includes(c.status) && <ActionForm action={reviewCourseAction.bind(null, c.id, 'restore')} submitLabel={t('admin.restore')} variant="outline"><span className="sr-only">{c.title}</span></ActionForm>}
           </div>
         </li>))}</ul> : !error ? <EmptyState title={t('admin.none')} /> : null}

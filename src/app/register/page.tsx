@@ -1,3 +1,4 @@
+import { PasswordInput } from '@/components/password-input';
 import Link from 'next/link';
 import { getT } from '@/lib/i18n';
 import { registerAction, oauthLoginAction } from '@/actions/auth';
@@ -29,7 +30,7 @@ export default async function RegisterPage() {
       <ActionForm action={registerAction} submitLabel={t('nav.register')}>
         <Field label={t('auth.full_name')} htmlFor="fullName"><Input id="fullName" name="fullName" autoComplete="name" required minLength={2} maxLength={100} /></Field>
         <Field label={t('auth.email')} htmlFor="email"><Input id="email" name="email" type="email" autoComplete="email" required /></Field>
-        <Field label={t('auth.password')} htmlFor="password" hint={t('auth.password_hint')}><Input id="password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={72} /></Field>
+        <Field label={t('auth.password')} htmlFor="password" hint={t('auth.password_hint')}><PasswordInput id="password" name="password" autoComplete="new-password" required minLength={10} maxLength={72} /></Field>
       </ActionForm>
       <p className="text-sm text-muted-foreground">{t('auth.have_account')} <Link href="/login" className="font-semibold text-arc hover:underline">{t('nav.login')}</Link></p>
     </AuthShell>

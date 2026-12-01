@@ -6,7 +6,7 @@ import { requireInstructor } from '@/lib/auth';
 import { getT } from '@/lib/i18n';
 import {
   addLessonAction, addSectionAction, deleteCourseAction, deleteSectionAction, moveAction, renameSectionAction,
-  submitForReviewAction, updateCourseAction, updatePricingAction, withdrawReviewAction,
+  submitForReviewAction, updateCourseAction, updateCourseFlagsAction, updatePricingAction, withdrawReviewAction,
 } from '@/actions/instructor';
 import { ActionForm, Field } from '@/components/action-form';
 import { ConfirmSubmit } from '@/components/form-bits';
@@ -68,6 +68,12 @@ export default async function CourseEditor({ params, searchParams }: P) {
         <Card><CardHeader><h2 className="text-lg">{t('instr.details')}</h2></CardHeader><CardBody>
           <ActionForm action={updateCourseAction.bind(null, id)} submitLabel={t('action.save')}>
             <CourseFields course={course} categories={categories ?? []} locale={locale} t={t} />
+          </ActionForm>
+        </CardBody></Card>
+        <Card><CardHeader><h2 className="text-lg">{t('course.access_and_unlock')}</h2></CardHeader><CardBody>
+          <ActionForm action={updateCourseFlagsAction.bind(null, id)} submitLabel={t('action.save')}>
+            <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="requiresAccessCode" defaultChecked={Boolean((course as { requires_access_code?: boolean }).requires_access_code)} className="mt-1" /><span>{t('course.set_requires_code')}</span></label>
+            <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="sequentialUnlock" defaultChecked={Boolean((course as { sequential_unlock?: boolean }).sequential_unlock)} className="mt-1" /><span>{t('course.set_sequential')}<span className="mt-1 block text-xs text-muted-foreground">{t('course.set_sequential_hint')}</span></span></label>
           </ActionForm>
         </CardBody></Card>
 

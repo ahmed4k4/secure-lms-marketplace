@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Download, Trash2 } from 'lucide-react';
-import { VideoPlayer, type PlayerHandle } from '@/components/video-player';
+import { VideoPlayer, type PlayerHandle, type PlayerMarker } from '@/components/video-player';
 import { LessonQa } from '@/components/lesson-qa';
 import { ActionForm } from '@/components/action-form';
 import { Badge, Card, CardBody, Textarea } from '@/components/ui/primitives';
@@ -15,11 +15,11 @@ import { cn, formatBytes, formatDate, formatDuration } from '@/lib/utils';
 
 type Note = { id: string; position_seconds: number; body: string };
 type Ann = { id: string; title: string; body: string; created_at: string };
-type TabId = 'overview' | 'qa' | 'notes' | 'announcements';
+type TabId = 'overview' | 'chapters' | 'qa' | 'notes' | 'announcements';
 
 export function LessonPanel(p: {
   courseId: string; slug: string; lesson: { id: string; title: string; description: string | null; type: 'video' | 'text' }; body: string | null; startAt: number; completed: boolean;
-  prevHref?: string; nextHref?: string; resources: { id: string; title: string; size_bytes: number }[]; notes: Note[]; viewerId: string; announcements: Ann[];
+  prevHref?: string; nextHref?: string; resources: { id: string; title: string; size_bytes: number }[]; notes: Note[]; viewerId: string; announcements: Ann[]; markers?: PlayerMarker[];
 }) {
   const { t, locale } = useT();
   const router = useRouter();
@@ -34,8 +34,10 @@ export function LessonPanel(p: {
   useEffect(() => { try { setAutoNext(localStorage.getItem('archai:autonext') !== '0'); } catch { /* storage unavailable */ } }, []);
   const toggleAuto = (v: boolean) => { setAutoNext(v); try { localStorage.setItem('archai:autonext', v ? '1' : '0'); } catch { /* ignore */ } };
 
+  const markers = p.markers ?? [];
   const tabs: { id: TabId; label: string; count?: number }[] = [
     { id: 'overview', label: t('tabs.overview') },
+    ...(markers.length && p.lesson.type === 'video' ? [{ id: 'chapters' as const, label: t('tabs.chapters'), count: markers.length }] : []),
     { id: 'qa', label: t('tabs.qa') },
     { id: 'notes', label: t('tabs.notes'), count: p.notes.length },
     { id: 'announcements', label: t('tabs.announcements'), count: p.announcements.length },
@@ -51,7 +53,7 @@ export function LessonPanel(p: {
   return (
     <div className="space-y-5">
       {p.lesson.type === 'video' && (
-        <VideoPlayer ref={player} key={p.lesson.id} lessonId={p.lesson.id} startAt={p.startAt} onEnded={() => { if (autoNext && p.nextHref) router.push(p.nextHref); }} />
+        <VideoPlayer ref={player} key={p.lesson.id} lessonId={p.lesson.id} startAt={p.startAt} markers={markers} onEnded={() => { if (autoNext && p.nextHref) router.push(p.nextHref); }} />
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -98,6 +100,29 @@ export function LessonPanel(p: {
               <details className="text-sm text-muted-foreground"><summary className="cursor-pointer font-semibold text-silver">{t('learn.shortcuts')}</summary>
                 <p dir="ltr" className="mt-2 font-mono text-xs leading-7">Space / K · play-pause &nbsp; ← → · ±5s &nbsp; J / L · ±10s &nbsp; M · mute &nbsp; F · fullscreen &nbsp; Shift+&lt; / &gt; · speed</p></details>
             )}
+          </div>
+        )}
+
+        {tab === 'chapters' && (
+          <div className="space-y-6">
+            {(['chapter', 'moment'] as const).map((kind) => {
+              const list = markers.filter((m) => m.kind === kind).sort((a, b) => a.start_seconds - b.start_seconds);
+              if (!list.length) return null;
+              return (
+                <section key={kind}><h2 className="mb-2 text-lg">{kind === 'chapter' ? t('markers.chapter') : t('markers.moment')}</h2>
+                  <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+                    {list.map((m) => (
+                      <li key={m.id}>
+                        <button type="button" onClick={() => { player.current?.seek(m.start_seconds); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="flex w-full items-center gap-3 px-4 py-3 text-start text-sm hover:bg-steel/60">
+                          <span dir="ltr" className={cn('num rounded-md px-2 py-1 text-xs font-semibold', kind === 'chapter' ? 'bg-arc/10 text-arc' : 'bg-warn/10 text-warn')}>{formatDuration(m.start_seconds) || '0:00'}</span>
+                          <span dir="auto" className="min-w-0 flex-1">{m.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
           </div>
         )}
 

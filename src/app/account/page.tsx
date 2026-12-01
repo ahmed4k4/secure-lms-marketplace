@@ -28,7 +28,6 @@ export default async function AccountPage() {
         <ActionForm action={updateProfileAction} submitLabel={t('action.save')}>
           <Field label={t('auth.email')} htmlFor="email"><Input id="email" value={user.email ?? ''} disabled readOnly /></Field>
           <Field label={t('auth.full_name')} htmlFor="fullName"><Input id="fullName" name="fullName" defaultValue={profile.full_name} required minLength={2} maxLength={100} /></Field>
-          <Field label={t('account.profile_photo_url')} htmlFor="avatarUrl" hint={t('account.profile_photo_hint')}><Input id="avatarUrl" name="avatarUrl" type="url" inputMode="url" dir="ltr" placeholder="https://…" defaultValue={profile.avatar_url ?? ''} /></Field>
           <Field label={t('account.language')} htmlFor="locale">
             <Select id="locale" name="locale" defaultValue={profile.locale}><option value="en">English</option><option value="ar">العربية</option></Select>
           </Field>

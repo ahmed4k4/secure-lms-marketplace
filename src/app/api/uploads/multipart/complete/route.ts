@@ -15,13 +15,20 @@ export const POST = handle(async (req) => {
   if (new Set(numbers).size !== numbers.length || numbers.some((n, i) => n !== i + 1)) throw new ApiError(400, 'INVALID_PARTS', 'Uploaded parts must be unique and ordered from 1.');
   const admin = createAdminClient();
   const { data: session } = await admin.from('video_upload_sessions').select('*').eq('id', input.sessionId).eq('lesson_id', input.lessonId).eq('created_by', ctx.user.id).maybeSingle();
-  if (!session || session.status !== 'uploading' || Date.parse(session.expires_at) <= Date.now()) throw new ApiError(410, 'UPLOAD_SESSION_EXPIRED', 'Upload session expired. Start the upload again.');
+  if (!session || session.status !== 'uploading' || Date.parse(session.expires_at) <= Date.now()) {
+    if (session) {
+      await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', input.lessonId).eq('status', 'reserved');
+      await admin.from('lesson_videos').update({ status: 'failed', processing_status: 'failed', processing_error: 'Multipart upload session expired.' }).eq('lesson_id', input.lessonId).eq('object_key', session.object_key);
+    }
+    throw new ApiError(410, 'UPLOAD_SESSION_EXPIRED', 'Upload session expired. Start the upload again.');
+  }
   const expectedCount = Math.ceil(Number(session.expected_size) / (64 * 1024 * 1024));
   if (input.parts.length !== expectedCount) throw new ApiError(400, 'MISSING_PARTS', `Expected ${expectedCount} uploaded parts.`);
   await completeMultipartUpload({ key: session.object_key, uploadId: session.r2_upload_id, parts: input.parts.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })) });
   const head = await headObject(session.object_key);
   if (head.size !== Number(session.expected_size) || head.contentType !== session.content_type) {
     await admin.from('lesson_videos').update({ status: 'failed', processing_status: 'failed', processing_error: 'Multipart upload size/type mismatch.' }).eq('lesson_id', input.lessonId);
+    await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', input.lessonId).eq('status', 'reserved');
     throw new ApiError(422, 'UPLOAD_VALIDATION_FAILED', 'Uploaded file size or type did not match the original file.');
   }
   await admin.from('video_upload_sessions').update({ status: 'completed' }).eq('id', input.sessionId);

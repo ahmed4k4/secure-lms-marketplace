@@ -1,0 +1,10 @@
+<!-- Supabase Dashboard > Authentication > Email Templates > "Confirm signup".
+     Uses token_hash so the link works in ANY browser/app (Gmail in-app browser, another device)
+     and signs the user in directly via /auth/callback. -->
+<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#1B2228;color:#F1F4F7;padding:32px;border-radius:16px;max-width:520px;margin:auto">
+  <h2 style="margin:0 0 12px;color:#2ED2FF">أكاديمية Archai</h2>
+  <p style="line-height:1.9">اضغط على الزر لتأكيد بريدك الإلكتروني وسيتم تسجيل دخولك مباشرة.</p>
+  <p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email&next=/dashboard"
+     style="background:#2ED2FF;color:#1B2228;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:99px;display:inline-block">تأكيد البريد وتسجيل الدخول</a></p>
+  <p style="color:#98A5B1;font-size:12px" dir="ltr">If you did not create this account, ignore this e-mail.</p>
+</div>

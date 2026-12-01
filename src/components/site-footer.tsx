@@ -14,7 +14,7 @@ export async function SiteFooter() {
         <div>
           <div className="flex items-center gap-3"><LogoMark size={44} /><Wordmark name="Archai" /></div>
           <p className="mt-4 max-w-xs text-sm text-muted-foreground">{t('footer.tagline')}</p>
-          <p dir="ltr" className="mt-1 font-mono text-xs text-muted-foreground/80">Where hardware meets intelligence.</p>
+          <p dir="ltr" className="mt-1 font-mono text-xs text-muted-foreground/80">FROM CIRCUIT TO MARKET · SOFTWARE / SW</p>
         </div>
         <div><h2 className={head}>{t('footer.platform')}</h2>
           <ul className={col}>

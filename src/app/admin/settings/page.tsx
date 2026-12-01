@@ -21,6 +21,7 @@ export default async function AdminSettings() {
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="sharing_block" defaultChecked={s.sharing_block} />{t('set.sharing_block')}</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="watermark_enforced" defaultChecked={s.watermark_enforced} />{t('set.watermark_enforced')}</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="capture_deterrence_enabled" defaultChecked={s.capture_deterrence_enabled} />{t('set.capture_deterrence')}</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="allow_picture_in_picture" defaultChecked={s.allow_picture_in_picture} />{t('set.allow_pip')}</label>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('set.hls_max_height')} htmlFor="hls_max_height"><select id="hls_max_height" name="hls_max_height" defaultValue={String(s.hls_max_height)} className="h-11 w-full rounded-md border border-border bg-background px-3"><option value="360">360p</option><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option></select></Field>
             {num('max_concurrent_streams', 'set.streams')}{num('sharing_ip_threshold', 'set.ip_threshold')}{num('signed_url_ttl_seconds', 'set.ttl')}

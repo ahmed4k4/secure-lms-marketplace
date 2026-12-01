@@ -7,12 +7,13 @@ export const SETTING_DEFAULTS = {
   sharing_block: false,
   watermark_enforced: true,
   capture_deterrence_enabled: true,
+  allow_picture_in_picture: true,
   hls_max_height: 1080,
   signed_url_ttl_seconds: 900,
-  max_video_mb: 1024,
+  max_video_mb: 5000,
   max_video_minutes: 240,
   max_resource_mb: 50,
-  instructor_storage_quota_mb: 5120,
+  instructor_storage_quota_mb: 50000,
   commission_percent: 0,
 } as const;
 

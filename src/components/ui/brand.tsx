@@ -16,7 +16,7 @@ export function Port({ className }: { className?: string }) {
   return <span aria-hidden className={cn('port', className)} />;
 }
 
-/** Brand mark (from the official identity file). A vector master is still recommended by the identity guide. */
+/** Current raster mark used by the app; replace with the approved vector master when supplied by the brand owner. */
 export function LogoMark({ size = 40, className }: { size?: number; className?: string }) {
   return <Image src="/brand/mark.png" alt="" width={size} height={size} unoptimized priority className={cn('shrink-0 rounded-[22%]', className)} />;
 }

@@ -41,7 +41,7 @@ export function CourseCard({ course, locale, t, headingLevel = 3 }: { course: Ca
   const duration = formatHM(course.total_duration_seconds, { h: t('unit.h'), m: t('unit.m') });
   const meta = [t('course.lessons_n', { n: course.lesson_count }), duration, course.level && course.level !== 'all' ? t(`level.${course.level}` as DictKey) : ''].filter(Boolean);
   return (
-    <Link href={`/courses/${course.slug}`} prefetch={false} className="group hover-lift flex flex-col overflow-hidden rounded-lg border border-border bg-card">
+    <Link href={`/courses/${course.slug}`} prefetch={false} className="group hover-lift flex flex-col overflow-hidden rounded-card border border-border bg-card">
       <CourseCover title={course.title} imageUrl={course.cover_url} mono={course.language === 'ar' ? 'AR' : 'EN'} />
       <div className="flex flex-1 flex-col gap-2 p-4">
         {category && <span className="text-xs font-semibold text-arc">{category}</span>}
@@ -50,7 +50,7 @@ export function CourseCard({ course, locale, t, headingLevel = 3 }: { course: Ca
         <div className="flex items-center gap-2 text-sm">
           {course.rating_count > 0 ? (
             <>
-              <span dir="ltr" className="num font-semibold text-copper">{Number(course.rating_avg).toFixed(1)}</span>
+              <span dir="ltr" className="num font-semibold text-arc">{Number(course.rating_avg).toFixed(1)}</span>
               <Stars value={Number(course.rating_avg)} />
               <span dir="ltr" className="num text-xs text-muted-foreground">({formatCount(course.rating_count, locale)})</span>
             </>

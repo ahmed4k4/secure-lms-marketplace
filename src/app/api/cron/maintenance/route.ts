@@ -36,6 +36,9 @@ export const GET = handle(
       }
       await admin.from(table).delete().in('status', ['pending_upload', 'failed']).lt('created_at', day(1));
     }
+    await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('status', 'reserved').lt('expires_at', new Date().toISOString());
+    // Old terminal reservation rows are audit noise after 90 days; live quota uses only active rows.
+    await admin.from('video_upload_reservations').delete().in('status', ['committed', 'cancelled']).lt('created_at', day(90));
     await admin.from('playback_sessions').delete().lt('last_seen_at', day(2));
     await admin.from('rate_limits').delete().lt('window_start', day(1));
     await admin.from('audit_logs').delete().eq('action', 'playback.grant').lt('created_at', day(90));

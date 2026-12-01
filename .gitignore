@@ -2,6 +2,7 @@ node_modules
 .next
 .env*
 !.env.example
+!.env.transcoder.example
 *.tsbuildinfo
 next-env.d.ts
 coverage

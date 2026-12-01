@@ -13,8 +13,13 @@ async function siteUrl() {
   const h = await headers();
   const host = h.get('x-forwarded-host') ?? h.get('host');
   const proto = h.get('x-forwarded-proto') ?? 'https';
-  // Prefer the configured URL: it must also be listed in Supabase "Redirect URLs".
-  return publicEnv.siteUrl || (host ? `${proto}://${host}` : 'http://localhost:3000');
+  const configured = publicEnv.siteUrl;
+  const configuredIsLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(configured);
+  const hostIsLocal = !host || /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host);
+  // Misconfigured production (variable missing => localhost default) must not produce e-mail links that point at localhost.
+  // The result must still be in Supabase "Redirect URLs"; Supabase itself rejects anything that is not allow-listed.
+  if (configuredIsLocal && !hostIsLocal && host) return `${proto}://${host}`;
+  return configured;
 }
 
 

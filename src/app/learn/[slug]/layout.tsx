@@ -14,14 +14,17 @@ export default async function LearnLayout({ children, params }: { children: Reac
   const { data: course } = await supabase.from('courses').select('id, slug, title').eq('slug', slug).maybeSingle();
   if (!course) notFound();
 
-  const [{ data: sections }, { data: progress }, { data: quizzes }, { data: assignments }, a, m] = await Promise.all([
+  const [{ data: sections }, { data: progress }, { data: quizzes }, { data: assignments }, a, m, locks] = await Promise.all([
     supabase.from('sections').select('id, title, position, lessons(id, title, type, position, is_free_preview, duration_seconds)').eq('course_id', course.id).order('position'),
     supabase.from('lesson_progress').select('lesson_id, completed').eq('user_id', user.id).eq('course_id', course.id),
     supabase.from('quizzes').select('id, title').eq('course_id', course.id).eq('is_published', true),
     supabase.from('assignments').select('id, title').eq('course_id', course.id).eq('is_published', true),
     supabase.rpc('has_course_access', { p_course_id: course.id }),
     supabase.rpc('can_manage_course', { p_course_id: course.id }),
+    supabase.rpc('course_locked_lessons', { p_course_id: course.id }),
   ]);
+  // Lessons behind an unpassed quiz (sequential unlock) show a lock until the quiz is passed.
+  const lockedByQuiz = new Set(((locks.data ?? []) as { lesson_id: string }[]).map((x) => x.lesson_id));
   const full = a.data === true || m.data === true;
   const doneSet = new Set((progress ?? []).filter((p) => p.completed).map((p) => p.lesson_id));
   const all = (sections ?? []).flatMap((s) => s.lessons as any[]);
@@ -51,7 +54,7 @@ export default async function LearnLayout({ children, params }: { children: Reac
                       <span dir="ltr" className="num text-xs text-muted-foreground">{secDone}/{ls.length}</span>
                     </summary>
                     <div className="space-y-0.5 pb-2">
-                      {ls.map((l) => <LessonLink key={l.id} href={`/learn/${slug}/${l.id}`} title={l.title} type={l.type} done={doneSet.has(l.id)} locked={!(full || l.is_free_preview)} seconds={l.duration_seconds} />)}
+                      {ls.map((l) => <LessonLink key={l.id} href={`/learn/${slug}/${l.id}`} title={l.title} type={l.type} done={doneSet.has(l.id)} locked={!(full || l.is_free_preview) || lockedByQuiz.has(l.id)} seconds={l.duration_seconds} />)}
                     </div>
                   </details>
                 );

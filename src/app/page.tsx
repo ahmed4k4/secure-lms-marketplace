@@ -29,7 +29,7 @@ export default async function HomePage() {
 
   return (
     <div className="space-y-24">
-      <section className="relative -mt-4 grid items-center gap-10 py-6 lg:grid-cols-[1.05fr_1fr] lg:py-12">
+      <section className="relative -mt-4 grid items-center gap-10 overflow-x-clip py-6 lg:grid-cols-[1.05fr_1fr] lg:py-12">
         <div className="relative z-10">
           <MonoLabel>{'// ARCHAI ACADEMY'}</MonoLabel>
           <h1 className="mt-5 text-4xl font-bold leading-[1.15] md:text-6xl">

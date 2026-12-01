@@ -25,7 +25,6 @@ export const newPasswordSchema = z.object({ password: z.string().min(10).max(72)
 export const profileSchema = z.object({
   fullName: trimmed(2, 100),
   locale: z.enum(['en', 'ar']),
-  avatarUrl: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().trim().url().regex(/^https:\/\//i).max(2048).optional()),
 });
 export const instructorProfileSchema = z.object({
   headline: optionalText(160),
@@ -112,20 +111,23 @@ export const progressSchema = z.object({
   positionSeconds: z.number().int().min(0).max(86400),
   completed: z.boolean().optional(),
 });
-export const quizAttemptSchema = z.object({ answers: z.record(z.string().uuid(), z.string().max(50)) });
+export const quizAttemptSchema = z.object({ answers: z.record(z.string().uuid(), z.string().max(8000)).refine((a) => Object.keys(a).length <= 300) });
 
 export const quizSchema = z.object({ title: trimmed(1, 160), passPercent: z.coerce.number().int().min(1).max(100), durationMinutes: z.coerce.number().int().min(1).max(600).optional(), questionTimeSeconds: z.coerce.number().int().min(5).max(3600).optional(), attemptsLimit: z.coerce.number().int().min(1).max(100).optional(), shuffleQuestions: z.coerce.boolean().optional(), shuffleOptions: z.coerce.boolean().optional(), availableFrom: z.string().trim().optional(), availableUntil: z.string().trim().optional() });
 export const questionSchema = z
   .object({
+    kind: z.enum(['mcq', 'essay']).default('mcq'),
+    points: z.preprocess((v) => (v === '' || v == null ? 1 : v), z.coerce.number().int().min(1).max(100)),
     prompt: trimmed(1, 1000),
-    option1: trimmed(1, 300),
-    option2: trimmed(1, 300),
+    option1: optionalText(300),
+    option2: optionalText(300),
     option3: optionalText(300),
     option4: optionalText(300),
-    correct: z.coerce.number().int().min(1).max(4),
+    correct: z.preprocess((v) => (v === '' || v == null ? 1 : v), z.coerce.number().int().min(1).max(4)),
     explanation: optionalText(1000),
   })
-  .refine((v) => (v.correct === 3 ? !!v.option3 : v.correct === 4 ? !!v.option4 : true), { path: ['correct'], message: 'invalid_correct' });
+  .refine((v) => v.kind === 'essay' || (!!v.option1 && !!v.option2), { path: ['option1'], message: 'options_required' })
+  .refine((v) => v.kind === 'essay' || (v.correct === 3 ? !!v.option3 : v.correct === 4 ? !!v.option4 : true), { path: ['correct'], message: 'invalid_correct' });
 export const assignmentSchema = z.object({ title: trimmed(1, 160), instructions: z.string().trim().max(10000).default(''), maxScore: z.coerce.number().int().min(1).max(1000), dueAt: z.string().trim().optional(), durationMinutes: z.coerce.number().int().min(1).max(10080).optional(), availableFrom: z.string().trim().optional(), availableUntil: z.string().trim().optional(), allowLateSubmission: z.coerce.boolean().optional() });
 export const submissionSchema = z.object({ content: trimmed(1, 20000) });
 export const gradeSchema = z.object({ score: z.coerce.number().int().min(0).max(1000), feedback: optionalText(5000) });
@@ -153,6 +155,7 @@ export const settingsSchema = z.object({
   sharing_block: checkbox,
   watermark_enforced: checkbox,
   capture_deterrence_enabled: checkbox,
+  allow_picture_in_picture: checkbox,
   hls_max_height: z.coerce.number().int().refine((n) => [360, 480, 720, 1080].includes(n), 'Choose 360, 480, 720 or 1080.'),
   max_concurrent_streams: z.coerce.number().int().min(1).max(10),
   sharing_ip_threshold: z.coerce.number().int().min(2).max(50),

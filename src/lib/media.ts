@@ -7,8 +7,10 @@ import { getSettings } from '@/lib/settings';
 import { audit } from '@/lib/audit';
 import { serverEnv } from '@/lib/env';
 import { clientIp, hashIp, watermarkId } from '@/lib/security';
+import { createAxinomLicenseToken, getAxinomPublicConfig } from '@/lib/drm/axinom';
+import { createMediaEdgeToken } from '@/lib/media-edge-token';
 import { RESOURCE_TYPES, VIDEO_TYPES, resourceKey, sniffMatchesType, sniffVideo, videoKey } from '@/lib/media-rules';
-import { abortMultipartUpload, createMultipartUpload, deleteObject, headObject, presignPut, readHead } from '@/lib/r2';
+import { abortMultipartUpload, createMultipartUpload, deleteObject, deleteObjectsByPrefix, headObject, presignGet, presignPut, presignUploadPart, readHead } from '@/lib/r2';
 import type { z } from 'zod';
 import type { uploadRequestSchema } from '@/lib/validation';
 
@@ -37,22 +39,50 @@ export async function createUploadSession(ctx: ApiUser, input: UploadRequest) {
     if (input.durationSeconds && input.durationSeconds > settings.max_video_minutes * 60) {
       throw new ApiError(422, 'VIDEO_TOO_LONG', `Maximum video length is ${settings.max_video_minutes} minutes.`);
     }
-    const { data: mine } = await admin.from('lesson_videos').select('lesson_id, size_bytes, object_key').eq('uploaded_by', ctx.user.id);
-    const used = (mine ?? []).filter((v) => v.lesson_id !== input.lessonId).reduce((n, v) => n + Number(v.size_bytes), 0);
-    if (used + input.sizeBytes > settings.instructor_storage_quota_mb * MB) {
-      throw new ApiError(413, 'QUOTA_EXCEEDED', 'Your storage quota would be exceeded.');
+
+    // Reserve storage atomically before creating an R2 upload; concurrent uploads cannot overbook quota.
+    const { data: reservationId, error: reservationError } = await admin.rpc('reserve_instructor_video_upload', {
+      p_user_id: ctx.user.id, p_lesson_id: input.lessonId, p_size_bytes: input.sizeBytes,
+      p_quota_bytes: settings.instructor_storage_quota_mb * MB,
+    });
+    if (reservationError) {
+      const message = reservationError.message ?? '';
+      if (message.includes('quota_exceeded')) throw new ApiError(413, 'QUOTA_EXCEEDED', 'Your storage quota would be exceeded.');
+      if (message.includes('upload_in_progress')) throw new ApiError(409, 'UPLOAD_IN_PROGRESS', 'An upload for this lesson is already in progress.');
+      if (message.includes('active_account_required')) throw new ApiError(403, 'ACCOUNT_INACTIVE', 'An active account is required to upload this video.');
+      throw new ApiError(503, 'QUOTA_RESERVATION_UNAVAILABLE', 'Could not reserve storage for this upload. Please retry.');
     }
-    const existing = (mine ?? []).find((v) => v.lesson_id === input.lessonId);
-    if (existing) {
+    if (typeof reservationId !== 'string') throw new ApiError(503, 'QUOTA_RESERVATION_UNAVAILABLE', 'Could not reserve storage for this upload. Please retry.');
+    const releaseReservation = async () => {
+      await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('id', reservationId).eq('status', 'reserved');
+    };
+
+    // A managed-course administrator may replace a video uploaded by another instructor.
+    // The authorization above is course-scoped, so look up the single lesson row by lesson_id.
+    const { data: existing, error: existingError } = await admin.from('lesson_videos')
+      .select('object_key, stream_manifest_key').eq('lesson_id', input.lessonId).maybeSingle();
+    if (existingError) {
+      await releaseReservation();
+      throw new ApiError(503, 'OLD_VIDEO_LOOKUP_FAILED', 'The existing lesson video could not be checked safely.');
+    }
+    if (existing?.object_key) {
       await deleteObject(existing.object_key).catch(() => undefined);
-      await admin.from('lesson_videos').delete().eq('lesson_id', input.lessonId);
+      if (existing.stream_manifest_key) await deleteObjectsByPrefix(existing.stream_manifest_key.slice(0, existing.stream_manifest_key.lastIndexOf('/') + 1)).catch(() => undefined);
+      const { error: removeError } = await admin.from('lesson_videos').delete().eq('lesson_id', input.lessonId);
+      if (removeError) {
+        await releaseReservation();
+        throw new ApiError(503, 'OLD_VIDEO_REPLACE_FAILED', 'The existing lesson video could not be replaced safely.');
+      }
     }
     const key = videoKey(lesson.course_id, input.lessonId, input.contentType);
     const { error } = await admin.from('lesson_videos').insert({
       lesson_id: input.lessonId, object_key: key, content_type: input.contentType, size_bytes: input.sizeBytes,
       duration_seconds: input.durationSeconds ?? null, status: 'pending_upload', uploaded_by: ctx.user.id,
     });
-    if (error) throw new ApiError(500, 'DB_ERROR', 'Could not start the upload.');
+    if (error) {
+      await releaseReservation();
+      throw new ApiError(500, 'DB_ERROR', 'Could not start the upload.');
+    }
     const multipartThreshold = 100 * MB;
     await audit({ actorId: ctx.user.id, action: 'media.upload_started', entityType: 'lesson', entityId: input.lessonId, metadata: { kind: 'video', sizeBytes: input.sizeBytes, multipart: input.sizeBytes > multipartThreshold } });
     if (input.sizeBytes > multipartThreshold) {
@@ -68,11 +98,19 @@ export async function createUploadSession(ctx: ApiUser, input: UploadRequest) {
         return { uploadId: input.lessonId, mode: 'multipart' as const, multipartSessionId: session.id, partSizeBytes, partCount: Math.ceil(input.sizeBytes / partSizeBytes), expiresInSeconds: 900 };
       } catch {
         if (r2UploadId) await abortMultipartUpload(key, r2UploadId).catch(() => undefined);
+        await admin.from('lesson_videos').update({ status: 'failed', processing_status: 'failed', processing_error: 'Multipart upload initialization failed.' }).eq('lesson_id', input.lessonId);
+        await releaseReservation();
         throw new ApiError(503, 'MULTIPART_START_FAILED', 'Could not start the large video upload. Please retry.');
       }
     }
-    const url = await presignPut({ key, contentType: input.contentType, sizeBytes: input.sizeBytes, expiresIn: 900 });
-    return { uploadId: input.lessonId, mode: 'single' as const, url, headers: { 'Content-Type': input.contentType }, expiresInSeconds: 900 };
+    try {
+      const url = await presignPut({ key, contentType: input.contentType, sizeBytes: input.sizeBytes, expiresIn: 900 });
+      return { uploadId: input.lessonId, mode: 'single' as const, url, headers: { 'Content-Type': input.contentType }, expiresInSeconds: 900 };
+    } catch {
+      await admin.from('lesson_videos').update({ status: 'failed', processing_status: 'failed', processing_error: 'Upload URL initialization failed.' }).eq('lesson_id', input.lessonId);
+      await releaseReservation();
+      throw new ApiError(503, 'UPLOAD_URL_FAILED', 'Could not create a secure upload URL. Please retry.');
+    }
   }
 
   // resource
@@ -103,6 +141,7 @@ export async function confirmUpload(ctx: ApiUser, kind: 'video' | 'resource', id
   const fail = async (status: number, code: string, message: string): Promise<never> => {
     await deleteObject(row.object_key).catch(() => undefined);
     await admin.from(table).update({ status: 'failed' }).eq(kind === 'video' ? 'lesson_id' : 'id', id);
+    if (kind === 'video') await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', id).eq('status', 'reserved');
     throw new ApiError(status, code, message);
   };
 
@@ -119,16 +158,23 @@ export async function confirmUpload(ctx: ApiUser, kind: 'video' | 'resource', id
     await fail(422, 'NOT_A_VIDEO', 'The file does not look like a valid video.');
   }
 
-  await admin.from(table).update(kind === 'video' ? { status: 'ready', verified_at: new Date().toISOString(), processing_status: 'queued', stream_manifest_key: null, processing_error: null } : { status: 'ready' }).eq(kind === 'video' ? 'lesson_id' : 'id', id);
+  const verifiedUpdate = kind === 'video'
+    ? { status: 'ready', verified_at: new Date().toISOString(), processing_status: 'queued', stream_manifest_key: null, dash_manifest_key: null, drm_protected: false, drm_provider: null, drm_key_ids: [], drm_encrypted_keys: [], drm_key_iv: null, processing_error: null }
+    : { status: 'ready' };
+  const { error: markReadyError } = await admin.from(table).update(verifiedUpdate).eq(kind === 'video' ? 'lesson_id' : 'id', id);
+  if (markReadyError) throw new ApiError(500, 'MEDIA_VERIFY_UPDATE_FAILED', 'The upload was received, but its verification status could not be saved. Please retry verification.');
   if (kind === 'video') {
     const { data: video } = await admin.from('lesson_videos').select('object_key').eq('lesson_id', id).maybeSingle();
     if (video?.object_key) {
       const { error: queueError } = await admin.from('video_transcode_jobs').insert({ lesson_id: id, source_key: video.object_key, output_prefix: `hls/${id}/${randomUUID()}` });
       if (queueError) {
-        await admin.from('lesson_videos').update({ processing_status: 'failed', processing_error: 'Could not enqueue HLS transcode job.' }).eq('lesson_id', id);
+        await admin.from('lesson_videos').update({ processing_status: 'failed', stream_manifest_key: null, dash_manifest_key: null, drm_protected: false, drm_provider: null, drm_key_ids: [], drm_encrypted_keys: [], drm_key_iv: null, processing_error: 'Could not enqueue the Multi-DRM transcode job.' }).eq('lesson_id', id);
+        await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', id).eq('status', 'reserved');
         throw new ApiError(503, 'TRANSCODE_QUEUE_UNAVAILABLE', 'Video uploaded, but processing could not be queued. Contact the administrator.');
       }
     }
+    const { error: reservationCommitError } = await admin.from('video_upload_reservations').update({ status: 'committed' }).eq('lesson_id', id).eq('status', 'reserved');
+    if (reservationCommitError) throw new ApiError(503, 'QUOTA_COMMIT_UNAVAILABLE', 'The upload is safe in storage but its quota reservation could not be finalized. Contact the administrator.');
   }
   if (kind === 'video' && durationSeconds && durationSeconds <= settings.max_video_minutes * 60) {
     await admin.from('lesson_videos').update({ duration_seconds: durationSeconds }).eq('lesson_id', id);
@@ -141,11 +187,16 @@ export async function confirmUpload(ctx: ApiUser, kind: 'video' | 'resource', id
 /** Removes every stored object for a lesson (used before deleting the lesson). */
 export async function deleteLessonMedia(lessonId: string) {
   const admin = createAdminClient();
+  await admin.from('video_upload_reservations').update({ status: 'cancelled' }).eq('lesson_id', lessonId).eq('status', 'reserved');
   const [{ data: v }, { data: r }] = await Promise.all([
-    admin.from('lesson_videos').select('object_key').eq('lesson_id', lessonId),
+    admin.from('lesson_videos').select('object_key, stream_manifest_key').eq('lesson_id', lessonId),
     admin.from('lesson_resources').select('object_key').eq('lesson_id', lessonId),
   ]);
   await Promise.all([...(v ?? []), ...(r ?? [])].map((o) => deleteObject(o.object_key).catch(() => undefined)));
+  await Promise.all((v ?? []).map((o) => {
+    const key = (o as { stream_manifest_key?: string | null }).stream_manifest_key;
+    return key ? deleteObjectsByPrefix(key.slice(0, key.lastIndexOf('/') + 1)).catch(() => undefined) : undefined;
+  }));
 }
 
 /**
@@ -164,21 +215,33 @@ export async function issuePlayback(ctx: ApiUser, lessonId: string, sessionId: s
   const now = Date.now();
   if (lessonWindow?.availability_starts_at && now < Date.parse(lessonWindow.availability_starts_at)) throw new ApiError(403, 'LESSON_NOT_OPEN', 'This lesson is not available yet.');
   if (lessonWindow?.availability_ends_at && now >= Date.parse(lessonWindow.availability_ends_at)) throw new ApiError(403, 'LESSON_CLOSED', 'The availability window for this lesson has ended.');
-  const { data: video } = await admin.from('lesson_videos').select('object_key, status, processing_status, stream_manifest_key').eq('lesson_id', lessonId).maybeSingle();
+  const { data: video } = await admin.from('lesson_videos').select('object_key, status, processing_status, stream_manifest_key, dash_manifest_key, drm_protected, drm_provider, drm_key_ids, drm_encrypted_keys').eq('lesson_id', lessonId).maybeSingle();
   if (!video || video.status !== 'ready') throw new ApiError(409, 'VIDEO_NOT_READY', 'This video is not available yet.');
+  // drm_scheme arrives with migration 0024; read it separately so playback keeps working until it is applied.
+  const { data: schemeRow } = await admin.from('lesson_videos').select('drm_scheme').eq('lesson_id', lessonId).maybeSingle();
   if (video.processing_status === 'failed') throw new ApiError(409, 'VIDEO_PROCESSING_FAILED', 'Video processing failed. Please contact the course instructor.');
-  if (video.processing_status !== 'ready' || !video.stream_manifest_key) throw new ApiError(409, 'VIDEO_PROCESSING', 'The uploaded video is being converted for adaptive playback. Please try again later.');
+  if (video.processing_status !== 'ready' || !video.stream_manifest_key || !video.dash_manifest_key) throw new ApiError(409, 'VIDEO_PROCESSING', 'The uploaded video is being converted and protected. Please try again later.');
+  const drmKeyIds = Array.isArray(video.drm_key_ids) ? video.drm_key_ids.map((id: unknown) => String(id)) : [];
+  const storedKeys = Array.isArray(video.drm_encrypted_keys) ? video.drm_encrypted_keys as { id: string; encrypted_key: string; iv: string }[] : [];
+  if (video.drm_protected !== true || video.drm_provider !== 'axinom' || drmKeyIds.length === 0 || storedKeys.length === 0 || storedKeys.length !== drmKeyIds.length || storedKeys.some((key) => !drmKeyIds.includes(key.id)) || drmKeyIds.some((id) => !storedKeys.some((key) => key.id === id))) {
+    throw new ApiError(503, 'DRM_NOT_READY', 'This lesson is not protected by the configured DRM service. Playback is disabled until the instructor reprocesses the video.');
+  }
+  let drm: ReturnType<typeof getAxinomPublicConfig> & { licenseToken: string };
+  try { drm = { ...getAxinomPublicConfig(), licenseToken: createAxinomLicenseToken(storedKeys, 300) }; }
+  catch { throw new ApiError(503, 'DRM_NOT_CONFIGURED', 'The administrator has not completed the secure DRM configuration.'); }
 
   const settings = await getSettings();
-  const ipHash = hashIp(clientIp(headers), secret);
-
-  const activeSince = new Date(Date.now() - 90_000).toISOString();
-  const { data: active } = await admin.from('playback_sessions').select('session_id').eq('user_id', ctx.user.id).gte('last_seen_at', activeSince);
-  const known = (active ?? []).some((s) => s.session_id === sessionId);
-  if (!known && (active?.length ?? 0) >= settings.max_concurrent_streams) {
-    await audit({ actorId: ctx.user.id, action: 'playback.concurrency_denied', entityType: 'lesson', entityId: lessonId });
-    throw new ApiError(429, 'TOO_MANY_STREAMS', 'Too many devices are watching with this account.');
+  const mediaEdgeBaseUrl = serverEnv().MEDIA_EDGE_BASE_URL?.replace(/\/$/, '');
+  if (process.env.NODE_ENV === 'production' && !mediaEdgeBaseUrl) {
+    // Fail before reserving a concurrency slot. A configuration error must never
+    // leave a valid learner session occupying a playback slot.
+    throw new ApiError(503, 'MEDIA_EDGE_NOT_CONFIGURED', 'The protected media edge is not configured. Playback is disabled until the scalable private delivery endpoint is deployed.');
   }
+  const outputPrefix = video.stream_manifest_key.slice(0, video.stream_manifest_key.lastIndexOf('/') + 1);
+  if (mediaEdgeBaseUrl && !new RegExp(`^hls/${lessonId}/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/$`, 'i').test(outputPrefix)) {
+    throw new ApiError(503, 'MEDIA_OUTPUT_INVALID', 'The protected media output path is invalid. Please reprocess this lesson.');
+  }
+  const ipHash = hashIp(clientIp(headers), secret);
 
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
   const { data: recent } = await admin.from('playback_sessions').select('ip_hash').eq('user_id', ctx.user.id).gte('last_seen_at', dayAgo).limit(500);
@@ -190,16 +253,32 @@ export async function issuePlayback(ctx: ApiUser, lessonId: string, sessionId: s
     if (settings.sharing_block) throw new ApiError(403, 'SUSPICIOUS_SHARING', 'Playback is blocked pending review.');
   }
 
-  if (known) {
-    await admin.from('playback_sessions').update({ last_seen_at: new Date().toISOString(), lesson_id: lessonId }).eq('session_id', sessionId).eq('user_id', ctx.user.id);
-  } else {
-    await admin.from('playback_sessions').insert({ user_id: ctx.user.id, lesson_id: lessonId, session_id: sessionId, ip_hash: ipHash });
-    // Only the grant event is logged — never the signed URL.
+  // Serialize reservations in Postgres; a check-then-insert in application code allows
+  // concurrent requests to exceed the configured device/session limit.
+  const { data: reservation, error: reservationError } = await admin.rpc('reserve_playback_session', {
+    p_user_id: ctx.user.id,
+    p_lesson_id: lessonId,
+    p_session_id: sessionId.toLowerCase(),
+    p_ip_hash: ipHash,
+    p_max_streams: settings.max_concurrent_streams,
+  });
+  if (reservationError) throw new ApiError(503, 'PLAYBACK_SESSION_UNAVAILABLE', 'A playback session could not be reserved. Please retry.');
+  if (!reservation?.allowed) {
+    await audit({ actorId: ctx.user.id, action: 'playback.concurrency_denied', entityType: 'lesson', entityId: lessonId });
+    throw new ApiError(429, 'TOO_MANY_STREAMS', 'Too many devices are watching with this account.');
+  }
+  if (reservation.created) {
+    // Only the grant event is logged — never a bearer token or signed URL.
     await audit({ actorId: ctx.user.id, action: 'playback.grant', entityType: 'lesson', entityId: lessonId });
   }
 
   const ttl = Math.min(settings.signed_url_ttl_seconds, 90);
   // The master manifest is same-origin and re-authorized on every request. The browser never receives the source MP4 key.
-  const url = `/api/lessons/${lessonId}/hls/master.m3u8?sessionId=${encodeURIComponent(sessionId)}`;
-  return { url, ttlSeconds: ttl, expiresAt: new Date(Date.now() + ttl * 1000).toISOString(), streamType: 'hls' as const, watermark: settings.watermark_enforced || lessonWindow?.watermark_enabled !== false ? `ID-${watermarkId(ctx.user.id, secret)}` : '', captureDeterrenceEnabled: settings.capture_deterrence_enabled, seekAllowed: lessonWindow?.seek_allowed !== false };
+  const query = `?sessionId=${encodeURIComponent(sessionId)}`;
+  const url = `/api/lessons/${lessonId}/hls/master.m3u8${query}`;
+  const dashUrl = `/api/lessons/${lessonId}/hls/manifest.mpd${query}`;
+  const mediaToken = mediaEdgeBaseUrl
+    ? createMediaEdgeToken({ sub: ctx.user.id, lesson: lessonId, session: sessionId.toLowerCase(), prefix: outputPrefix }, ttl)
+    : undefined;
+  return { url, dashUrl, mediaEdgeBaseUrl, mediaToken, ttlSeconds: ttl, expiresAt: new Date(Date.now() + ttl * 1000).toISOString(), streamType: 'drm' as const, drm, watermark: settings.watermark_enforced || lessonWindow?.watermark_enabled !== false ? `ID-${watermarkId(ctx.user.id, secret)}` : '', captureDeterrenceEnabled: settings.capture_deterrence_enabled, seekAllowed: lessonWindow?.seek_allowed !== false, pipAllowed: settings.allow_picture_in_picture, drmScheme: (schemeRow as { drm_scheme?: string } | null)?.drm_scheme === 'cenc' ? ('cenc' as const) : ('cbcs' as const) };
 }

@@ -3,7 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const field =
-  'field-focus w-full rounded-md border border-border bg-deep px-3.5 py-2 text-[15px] text-foreground placeholder:text-muted-foreground/70 transition-[border-color,box-shadow] duration-fast ease-brand disabled:opacity-60 aria-[invalid=true]:border-err';
+  'field-focus w-full rounded-component border border-border bg-deep px-3.5 py-2 text-[15px] text-foreground placeholder:text-muted-foreground/70 transition-[border-color,box-shadow] duration-fast ease-brand disabled:opacity-60 aria-[invalid=true]:border-err';
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(({ className, ...p }, ref) => (
   <input ref={ref} className={cn(field, 'h-11', className)} {...p} />
@@ -25,7 +25,7 @@ export function Label({ className, ...p }: React.LabelHTMLAttributes<HTMLLabelEl
 }
 
 export function Card({ className, chrome, ...p }: React.HTMLAttributes<HTMLDivElement> & { chrome?: boolean }) {
-  return <div className={cn('rounded-lg border border-border bg-card', chrome && 'chrome-edge', className)} {...p} />;
+  return <div className={cn('rounded-card border border-border bg-card', chrome && 'chrome-edge', className)} {...p} />;
 }
 export function CardHeader({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('border-b border-border px-5 py-4', className)} {...p} />;
@@ -77,7 +77,7 @@ export function Progress({ value, className, label }: { value: number; className
 
 export function EmptyState({ title, hint, children }: { title: string; hint?: string; children?: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-dashed border-border px-6 py-14 text-center">
+    <div className="rounded-card border border-dashed border-border px-6 py-14 text-center">
       <p className="font-display text-lg font-semibold">{title}</p>
       {hint && <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{hint}</p>}
       {children && <div className="mt-5">{children}</div>}
