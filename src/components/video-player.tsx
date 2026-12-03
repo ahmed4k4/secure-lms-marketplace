@@ -108,7 +108,6 @@ export const VideoPlayer = forwardRef<PlayerHandle, { lessonId: string; startAt:
   const [error, setError] = useState<string | null>(null);
   const [errorInfo, setErrorInfo] = useState<string | null>(null);
   const [wmPos, setWmPos] = useState({ top: 12, left: 12 });
-  const [clock, setClock] = useState('');
   const [captureMask, setCaptureMask] = useState(false);
   const [qualities, setQualities] = useState<Quality[]>([]);
   const [quality, setQuality] = useState(-1);
@@ -242,17 +241,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, { lessonId: string; startAt:
         if (cancelled) return;
         const tracks = player.getVariantTracks().filter((track) => Number(track.height) > 0);
         const choices: Quality[] = [{ id: -1, label: t('player.auto_quality') }];
-        for (const track of [...tracks].sort((a, b) => Number(b.height) - Number(a.height))) {
-          const label = `${track.height}p`;
-          if (!choices.some((entry) => entry.label === label)) choices.push({ id: track.id, label });
-        }
+        const byHeight = new Map<number, (typeof tracks)[number]>();
+        for (const track of [...tracks].sort((a, b) => Number(b.height) - Number(a.height))) if (!byHeight.has(Number(track.height))) byHeight.set(Number(track.height), track);
+        const unique = [...byHeight.values()];
+        // New videos have three renditions: show them as High / Medium / Low (with the resolution); older ones keep plain resolutions.
+        const names = unique.length === 3 ? [t('player.q_high'), t('player.q_medium'), t('player.q_low')] : unique.length === 2 ? [t('player.q_high'), t('player.q_low')] : [];
+        unique.forEach((track, index) => choices.push({ id: track.id, label: names[index] ? `${names[index]} · ${track.height}p` : `${track.height}p` }));
         setQualities(choices);
         const watched = player;
         const updateActive = () => { const current = watched?.getVariantTracks().find((track) => track.active); setActiveHeight(current?.height ?? null); };
         updateActive();
         watched?.addEventListener('adaptation', updateActive);
         watched?.addEventListener('variantchanged', updateActive);
-        if (resume.current.pos > 0) video.currentTime = resume.current.pos;
+        // Resume where the student stopped, unless that was (almost) the end of the video.
+        const total = Number.isFinite(video.duration) ? video.duration : 0;
+        if (resume.current.pos > 0 && (!total || resume.current.pos < total - 3)) video.currentTime = resume.current.pos;
       } catch (loadError) {
         if (!cancelled) { setErrorInfo(`[${stage}] ${describePlayerError(loadError).label}`.trim()); setError('player.drm_error'); }
       }
@@ -283,12 +286,6 @@ export const VideoPlayer = forwardRef<PlayerHandle, { lessonId: string; startAt:
     const id = window.setInterval(() => { const video = videoRef.current; if (video && !video.paused && !video.ended) void saveProgress(); }, 20_000);
     return () => window.clearInterval(id);
   }, [saveProgress]);
-  useEffect(() => {
-    const refreshWatermark = () => { setWmPos({ top: 8 + Math.random() * 72, left: 6 + Math.random() * 65 }); setClock(new Date().toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US')); };
-    refreshWatermark();
-    const id = window.setInterval(refreshWatermark, 8000);
-    return () => window.clearInterval(id);
-  }, [locale]);
 
   useEffect(() => {
     if (!grant?.captureDeterrenceEnabled) return;
@@ -360,7 +357,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, { lessonId: string; startAt:
     <div className="space-y-2">
       <div ref={boxRef} tabIndex={0} onKeyDown={onPlayerKeyDown} aria-label={t('player.region')} className="chrome-edge relative overflow-hidden rounded-lg bg-black outline-none focus-visible:shadow-[var(--glow)] select-none" onContextMenu={(event) => { event.preventDefault(); reportEvent('copy_attempt', { source: 'contextmenu' }); }} onCopy={(event) => { event.preventDefault(); reportEvent('copy_attempt', { source: 'copy' }); }}>
         <video ref={videoRef} key={`${grant.url}|${grant.dashUrl}`} playsInline preload="auto" controlsList="nodownload nofullscreen noremoteplayback" disablePictureInPicture={grant.pipAllowed !== true} disableRemotePlayback className="aspect-video w-full" onLoadedMetadata={onLoaded} onError={onVideoError} onSeeking={() => { const video = videoRef.current; if (!grant.seekAllowed && video && !seekGuard.current && Math.abs(video.currentTime - lastAllowedTime.current) > 1.5) { seekGuard.current = true; video.currentTime = lastAllowedTime.current; queueMicrotask(() => { seekGuard.current = false; }); } }} onTimeUpdate={() => { const video = videoRef.current; if (video && !video.seeking) lastAllowedTime.current = video.currentTime; }} onPause={() => void saveProgress()} onEnded={() => { void saveProgress(true).then(() => { router.refresh(); onEnded?.(); }); }} />
-        {grant.watermark && <span aria-hidden className="pointer-events-none absolute select-none rounded bg-black/35 px-2 py-1 font-mono text-xs text-white/65 [text-shadow:0_0_3px_rgba(0,0,0,.8)] transition-all duration-slow" style={{ top: `${wmPos.top}%`, insetInlineStart: `${wmPos.left}%` }}>{grant.watermark} · {clock} · {locale === 'ar' ? 'للاستخدام الشخصي' : 'personal use'}</span>}
+        {grant.watermark && <span aria-hidden className="pointer-events-none absolute z-[5] select-none font-mono text-[11px] font-medium tracking-wider text-white/35 [text-shadow:0_1px_2px_rgba(0,0,0,.65)] transition-all duration-slow" style={{ top: `${wmPos.top}%`, insetInlineStart: `${wmPos.left}%` }}>{grant.watermark}</span>}
         {captureMask && <div aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center bg-black/95 text-center text-sm font-bold text-white">{locale === 'ar' ? 'محتوى محمي — لا تشارك التسجيل' : 'Protected content — do not share recordings'}</div>}
         <PlayerControls videoRef={videoRef} boxRef={boxRef} videoKey={`${grant.url}|${grant.dashUrl}`} seekAllowed={grant.seekAllowed !== false} locale={locale} qualities={qualities} quality={quality} onQuality={changeQuality} activeHeight={activeHeight} getStats={readStats} pipAllowed={grant.pipAllowed === true} markers={markers} />
         <div className="pointer-events-none absolute start-2 top-2 z-10 flex items-center gap-1 rounded bg-black/45 px-2 py-1 text-[10px] text-white/75"><ShieldCheck className="h-3 w-3" />{locale === 'ar' ? 'Multi-DRM · تشغيل مشفّر' : 'Multi-DRM · encrypted playback'}</div>

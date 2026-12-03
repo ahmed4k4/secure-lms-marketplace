@@ -82,6 +82,9 @@ async function runScheme(scheme) {
   const get = (k) => store.get(k);
   const mpd = get(keys.find((k) => k.endsWith('manifest.mpd'))).toString();
   check(mpd.includes(entry.id) && mpd.includes(`value="${scheme}"`) && /edef8ba9/.test(mpd) && /9a04f079/.test(mpd), `manifest carries the same Key ID, scheme ${scheme}, Widevine and PlayReady`);
+  check(/<MPD[^>]*type="static"/.test(mpd) && /mediaPresentationDuration="PT[\d.]+S"/.test(mpd) && !/minimumUpdatePeriod/.test(mpd), 'manifest is static (on-demand) with a fixed duration, not live');
+  const heights = new Set(keys.map((k) => /\/(\d+p)\//.exec(k)?.[1]).filter(Boolean));
+  check(heights.size <= 3 && heights.size >= 1, `at most three renditions were produced (${[...heights].join(', ')})`);
   const rank = (k) => Number(/segment_(\d+)/.exec(k)?.[1] ?? 0);
   const v720 = keys.filter((k) => k.includes('/720p/'));
   const stream = Buffer.concat([get(v720.find((k) => k.endsWith('init.mp4'))), ...v720.filter((k) => k.endsWith('.m4s')).sort((a, b) => rank(a) - rank(b)).map(get)]);

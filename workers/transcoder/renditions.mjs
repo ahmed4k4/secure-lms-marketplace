@@ -1,13 +1,17 @@
-/** Build only even, whitelisted rendition heights at or below the source/admin cap. */
+/**
+ * At most THREE renditions (high / medium / low), all at or below the source and the admin cap. Seven near-identical steps made
+ * adaptive switching jumpy, tripled encode time and storage, and gave the player nothing useful to choose from.
+ * Returned ascending (low -> high).
+ */
+const LADDERS = { 1080: [360, 720, 1080], 720: [360, 480, 720], 540: [240, 360, 540], 480: [240, 360, 480], 360: [240, 360], 240: [144, 240], 144: [144] };
 export function renditionHeights(sourceHeight, configuredMaxHeight) {
   if (!Number.isInteger(sourceHeight) || sourceHeight < 144 || sourceHeight > 8640) {
     throw new RangeError('SOURCE_HEIGHT_INVALID');
   }
   const maxHeight = [360, 480, 720, 1080].includes(configuredMaxHeight) ? configuredMaxHeight : 1080;
-  const heights = [144, 240, 270, 360, 480, 540, 720, 1080]
-    .filter((height) => height <= Math.min(sourceHeight, maxHeight));
-  if (!heights.length) throw new RangeError('NO_SUPPORTED_RENDITION');
-  return heights;
+  const top = [1080, 720, 540, 480, 360, 240, 144].find((height) => height <= Math.min(sourceHeight, maxHeight));
+  if (!top) throw new RangeError('NO_SUPPORTED_RENDITION');
+  return [...LADDERS[top]];
 }
 
 /**

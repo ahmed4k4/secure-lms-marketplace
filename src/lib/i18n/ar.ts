@@ -295,4 +295,7 @@ export const ar: Record<keyof typeof en, string> = {
   'dash.results_link': 'نتائج الامتحانات',
   'admin.delete_unpublish_first': 'ألغِ نشر الكورس (أرشفه) قبل حذفه.',
   'admin.delete_has_students': 'هذا الكورس عليه طلاب مسجلون فلا يمكن حذفه. استخدم الأرشفة بدلًا من ذلك.',
+  'player.q_high': 'عالية',
+  'player.q_medium': 'متوسطة',
+  'player.q_low': 'منخفضة',
 };

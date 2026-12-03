@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { rewriteDashManifest, rewriteHlsManifest } from '@/lib/hls-stream';
+import { ensureStaticDash, rewriteDashManifest, rewriteHlsManifest } from '@/lib/hls-stream';
 
 // Fixtures are REAL Shaka Packager 3.9.3 outputs produced with the same flags as workers/transcoder/transcode.mjs.
 const fx = (name: string) => readFileSync(`tests/fixtures/${name}`, 'utf8');
@@ -29,6 +29,32 @@ describe('DASH manifests produced by the worker', () => {
   it('refuses a clear (unencrypted) manifest', () => {
     const clear = fx('cenc.mpd').replace(/<ContentProtection[\s\S]*?(<\/ContentProtection>|\/>)/g, '');
     expect(() => rewriteDashManifest(LESSON, SESSION, clear, [KID])).toThrow();
+  });
+});
+
+describe('on-demand (static) manifests', () => {
+  for (const scheme of ['cenc', 'cbcs'] as const) {
+    it(`${scheme}: a worker manifest is static with a fixed duration and no live refresh`, () => {
+      const out = rewriteDashManifest(LESSON, SESSION, fx(`${scheme}-static.mpd`), [KID]);
+      expect(out).toMatch(/<MPD[^>]*type="static"/);
+      expect(out).toMatch(/mediaPresentationDuration="PT[\d.]+S"/);
+      expect(out).not.toMatch(/minimumUpdatePeriod|availabilityStartTime|timeShiftBufferDepth/);
+    });
+    it(`${scheme}: a LEGACY live manifest (videos processed before 2.2.2) is converted to static on the fly`, () => {
+      const legacy = fx(`${scheme}.mpd`);
+      expect(legacy).toMatch(/type="dynamic"/);                                  // the real packager output that caused "0:00" durations and endless manifest reloads
+      const out = rewriteDashManifest(LESSON, SESSION, legacy, [KID]);
+      expect(out).toMatch(/<MPD[^>]*type="static"/);
+      expect(out).not.toMatch(/minimumUpdatePeriod|availabilityStartTime|timeShiftBufferDepth|type="dynamic"/);
+      const seconds = Number(/mediaPresentationDuration="PT([\d.]+)S"/.exec(out)?.[1]);
+      expect(seconds).toBeGreaterThan(5);                                          // derived from the segment timeline
+      expect(out).toContain(`default_KID="${KID}"`);                               // protection untouched
+    });
+  }
+  it('leaves an already static manifest unchanged and refuses a dynamic one without a timeline', () => {
+    const staticMpd = fx('cenc-static.mpd');
+    expect(ensureStaticDash(staticMpd)).toBe(staticMpd);
+    expect(() => ensureStaticDash('<MPD type="dynamic" availabilityStartTime="x"></MPD>')).toThrow();
   });
 });
 

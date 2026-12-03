@@ -1,3 +1,12 @@
+## 2.2.2 — Root cause of "no picture / duration 0:00 / stalls": live manifests
+
+- The packager was writing LIVE manifests (`type="dynamic"`, `minimumUpdatePeriod=PT5S`) for on-demand lessons. Shaka treated every lesson as a live stream: `video.duration` was not finite (the player showed 0:00), the seek range slid, playback stalled and the manifest was re-downloaded every 5 s (visible as repeated `manifest.mpd` requests in the server log). Measured in headless Chrome with the same packaging: live manifest -> duration null, isLive true, 2 manifest requests in 7 s; static manifest -> duration 75.008, isLive false, 1 request.
+- Fix 1 (new videos): `--generate_static_live_mpd` plus a worker check that refuses a dynamic manifest.
+- Fix 2 (videos that already exist, no re-encode needed): the app converts a legacy dynamic manifest to a static one on the fly (`ensureStaticDash`, duration derived from the segment timeline), tested on real packager output.
+- Three renditions (low / medium / high) instead of seven: 22 uploaded objects instead of 56 for the same video, faster encodes, smoother quality switching. Quality menu shows High / Medium / Low with the resolution.
+- Player: the speed button no longer shows "0x" (Shaka sets playbackRate to 0 while buffering; that value is ignored), resume ignores a saved position at the very end, the per-second clock re-render is gone, and the watermark is now only the viewer's code (no background, quieter).
+- `test:worker-e2e` additionally asserts a static manifest and at most three renditions.
+
 ## 2.2.1 — Resilience, security review and real end-to-end verification
 
 - Course, quiz and assessment pages keep opening if migration 0024 has not been applied yet (fallback queries); the admin overview shows an unmissable "Database update required" notice.

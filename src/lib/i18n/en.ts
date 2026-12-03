@@ -293,4 +293,7 @@ export const en = {
   'dash.results_link': 'Quiz results',
   'admin.delete_unpublish_first': 'Unpublish (archive) the course before deleting it.',
   'admin.delete_has_students': 'This course has enrolled students, so it cannot be deleted. Archive it instead.',
+  'player.q_high': 'High',
+  'player.q_medium': 'Medium',
+  'player.q_low': 'Low',
 } as const;

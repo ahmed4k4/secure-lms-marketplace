@@ -1,6 +1,6 @@
 {
   "name": "lms-marketplace",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "private": true,
   "description": "Archai Academy LMS with Axinom Multi-DRM encrypted adaptive video, wallet subscriptions and instructor settlements",
   "engines": {

@@ -186,6 +186,9 @@ async function transcode(job) {
       `--hls_master_playlist_output=${path.join(out, 'master.m3u8')}`,
       `--mpd_output=${path.join(out, 'manifest.mpd')}`,
       '--clear_lead=0', `--segment_duration=${SEGMENT_SECONDS}`,
+      // Without this flag the packager writes a LIVE manifest (type="dynamic", refreshed every 5 s): the player then shows no duration,
+      // stalls and re-downloads the manifest constantly. Lessons are on-demand video: write a static manifest with a fixed duration.
+      '--generate_static_live_mpd',
     ]);
     // The packager has consumed the raw key. Wipe the in-process buffers immediately.
     rawContentKey.fill(0);
@@ -196,6 +199,8 @@ async function transcode(job) {
     const mpd = await readFile(path.join(out, 'manifest.mpd'), 'utf8');
     if (!master.startsWith('#EXTM3U') || !mpd.includes('<MPD') || !/ContentProtection/i.test(mpd) || !/default_KID=["'][0-9a-f-]+["']/i.test(mpd)) throw new Error('Packager did not produce a protected DASH manifest.');
     if (!master.includes('#EXT-X-STREAM-INF')) throw new Error('Packager did not produce HLS renditions.');
+    // On-demand lesson: the DASH manifest must be static with a fixed duration (a live/dynamic manifest breaks seeking, duration and buffering).
+    if (!/<MPD[^>]*\btype="static"/.test(mpd) || !/mediaPresentationDuration="[^"]+"/.test(mpd) || /minimumUpdatePeriod=/.test(mpd)) throw new Error('Packager produced a live (dynamic) manifest instead of a static one.');
     for (const v of metadataVariants) {
       const playlist = await readFile(path.join(out, v.name, 'index.m3u8'), 'utf8');
       if (!playlist.startsWith('#EXTM3U') || !playlist.includes('#EXT-X-KEY') || /METHOD=NONE/i.test(playlist) || (cbcs && !playlist.includes(`skd://${kid}:${keyIvHex}`))) throw new Error(`Encrypted HLS validation failed for ${v.name}.`);

@@ -87,7 +87,38 @@ export function rewriteHlsManifest(lessonId: string, rel: string, sessionId: str
   return rewritten;
 }
 
+/**
+ * Videos processed before 2.2.2 carry a LIVE manifest (type="dynamic", refreshed every 5 s): the player shows no duration, stalls and
+ * re-downloads the manifest endlessly. Convert it to an on-demand (static) manifest on the fly, deriving the duration from the segment timeline.
+ */
+export function ensureStaticDash(manifest: string): string {
+  if (!/<MPD[^>]*\btype="dynamic"/.test(manifest)) return manifest;
+  let maxSeconds = 0;
+  for (const template of manifest.matchAll(/<SegmentTemplate\b[^>]*\btimescale="(\d+)"[^>]*>([\s\S]*?)<\/SegmentTemplate>/g)) {
+    const timescale = Number(template[1]);
+    let cursor = 0;
+    for (const s of template[2]!.matchAll(/<S\b([^>]*)\/>/g)) {
+      const attrs = s[1]!;
+      const t = /\bt="(\d+)"/.exec(attrs);
+      const d = Number(/\bd="(\d+)"/.exec(attrs)?.[1] ?? 0);
+      const r = Number(/\br="(-?\d+)"/.exec(attrs)?.[1] ?? 0);
+      if (t) cursor = Number(t[1]);
+      cursor += d * (Math.max(r, 0) + 1);
+    }
+    if (timescale > 0) maxSeconds = Math.max(maxSeconds, cursor / timescale);
+  }
+  if (maxSeconds <= 0) throw new ApiError(502, 'INVALID_DASH_MANIFEST', 'The protected manifest has no timeline.');
+  return manifest.replace(/<MPD\b[^>]*>/, (tag) => {
+    const cleaned = tag
+      .replace(/\s+type="dynamic"/, '')
+      .replace(/\s+(?:availabilityStartTime|minimumUpdatePeriod|timeShiftBufferDepth|publishTime|suggestedPresentationDelay)="[^"]*"/g, '')
+      .replace(/\s+mediaPresentationDuration="[^"]*"/, '');
+    return cleaned.replace(/>$/, ` type="static" mediaPresentationDuration="PT${maxSeconds.toFixed(3)}S">`);
+  });
+}
+
 export function rewriteDashManifest(lessonId: string, sessionId: string, manifest: string, keyIds: string[], edgeBase?: string) {
+  manifest = ensureStaticDash(manifest);
   if (manifest.length > MAX_MANIFEST_BYTES || !/<MPD\b/.test(manifest) || /<!DOCTYPE|<!ENTITY|<BaseURL\b|<Location\b|xlink:href/i.test(manifest)) {
     throw new ApiError(502, 'INVALID_DASH_MANIFEST', 'The protected DASH manifest is invalid.');
   }

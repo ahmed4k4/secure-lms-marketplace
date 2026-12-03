@@ -121,7 +121,8 @@ export function PlayerControls({ videoRef, boxRef, videoKey, seekAllowed, locale
     const onPlay = () => { setState((prev) => ({ ...prev, started: true, playing: true })); reveal(); };
     const onPause = () => { setState((prev) => ({ ...prev, playing: false })); setVisible(true); };
     const onVolume = () => { setVolume(v.volume); setMuted(v.muted || v.volume === 0); };
-    const onRate = () => setRate(v.playbackRate);
+    // Shaka sets playbackRate to 0 while it buffers: that is not the viewer's speed, so never show or store it.
+    const onRate = () => { if (v.playbackRate > 0) setRate(v.playbackRate); };
     const applySavedRate = () => {
       try { const saved = Number(window.localStorage.getItem(RATE_KEY)); if (SPEEDS.includes(saved)) v.playbackRate = saved; } catch { /* storage unavailable */ }
       sync(); onVolume(); onRate();
@@ -201,7 +202,7 @@ export function PlayerControls({ videoRef, boxRef, videoKey, seekAllowed, locale
 
   const pct = (n: number) => (state.duration > 0 ? Math.min(100, Math.max(0, (n / state.duration) * 100)) : 0);
   const autoLabel = activeHeight ? `${L.auto} (${activeHeight}p)` : L.auto;
-  const currentQualityLabel = quality === -1 ? (activeHeight ? `${activeHeight}p` : L.auto) : (qualities.find((q) => q.id === quality)?.label ?? L.auto);
+  const currentQualityLabel = quality === -1 ? (activeHeight ? `${activeHeight}p` : L.auto) : (qualities.find((q) => q.id === quality)?.label.split(' · ')[1] ?? L.auto);
   const iconBtn = 'inline-flex h-10 w-10 items-center justify-center rounded-md text-white transition-colors hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-arc disabled:opacity-40 sm:h-9 sm:w-9';
 
   return (
